@@ -326,25 +326,28 @@ func resolve_hit(attacker: Node3D, target: Node3D, attack_id: StringName) -> boo
 		return false
 	if "move_state" in target and target.move_state.is_invulnerable():
 		return false
+	if "protect_left" in target and target.protect_left > 0.0:
+		return false
 	if "net_mode" in target and target.net_mode == MoveState.Mode.DODGE and not target.is_multiplayer_authority():
 		return false # remote player mid-dodge: trust the roll
-	var mult: float = attacker.stats.damage_mult if "stats" in attacker else 1.0
-	_apply_hit.rpc(_rel(target), attack_id, attacker.global_position, mult, _rel(attacker))
+	var mult: float = attacker.hit_mult() if attacker.has_method("hit_mult") else (attacker.stats.damage_mult if "stats" in attacker else 1.0)
+	var kb: float = attacker.knock_mult() if attacker.has_method("knock_mult") else 1.0
+	_apply_hit.rpc(_rel(target), attack_id, attacker.global_position, mult, _rel(attacker), kb)
 	return true
 
 
 ## Host: environment damage (falling, ring) with no attacker and no range check.
 func force_hit(target: Node3D, attack_id: StringName) -> void:
 	if is_host() and target != null and not (target.has_method("is_dead") and target.is_dead()):
-		_apply_hit.rpc(_rel(target), attack_id, target.global_position, 1.0, NodePath())
+		_apply_hit.rpc(_rel(target), attack_id, target.global_position, 1.0, NodePath(), 1.0)
 
 
 @rpc("authority", "call_local", "reliable")
-func _apply_hit(target_path: NodePath, attack_id: StringName, from_pos: Vector3, mult: float, attacker_path: NodePath) -> void:
+func _apply_hit(target_path: NodePath, attack_id: StringName, from_pos: Vector3, mult: float, attacker_path: NodePath, kb_mult := 1.0) -> void:
 	var t := _resolve(target_path)
 	if t != null and t.has_method("receive_hit"):
 		var attacker := _resolve(attacker_path)
-		var applied: int = t.receive_hit(attack_id, from_pos, mult, attacker, true)
+		var applied: int = t.receive_hit(attack_id, from_pos, mult, attacker, true, kb_mult)
 		if applied > 0 and t.has_method("note_attacker"):
 			t.note_attacker(attacker, applied)
 

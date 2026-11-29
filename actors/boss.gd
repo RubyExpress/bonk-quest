@@ -92,7 +92,7 @@ func note_attacker(attacker: Node3D, amount: int) -> void:
 
 
 ## Players hit the boss through the normal hit path.
-func receive_hit(attack_id: StringName, from_pos: Vector3, mult := 1.0, attacker: Node3D = null, _trusted := false) -> int:
+func receive_hit(attack_id: StringName, from_pos: Vector3, mult := 1.0, attacker: Node3D = null, _trusted := false, _kb_mult := 1.0) -> int:
 	var d := Attacks.get_def(attack_id)
 	if d == null or is_dead():
 		return 0

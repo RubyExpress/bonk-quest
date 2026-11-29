@@ -12,6 +12,8 @@ const SPRINT_COST := 12.0
 const DODGE_COST := 20.0
 const DASH_COST := 15.0
 const STAGGER_TIME := 0.28
+const SPEED_BUFF := 1.4
+const BONK_BUFF := 1.5
 const LUNGE := {&"light1": 2.5, &"light2": 2.5, &"light3": 4.0, &"heavy": 5.0, &"minion_poke": 1.5}
 
 @export var team := 1
@@ -32,6 +34,10 @@ var light_attack: StringName = &"light1"
 var heavy_attack: StringName = &"heavy"
 var weapon: StringName = &"baguette"
 var attack_reach := 0.0 ## extra hit distance the host allows (long weapons)
+var buffs := {} ## &"speed" / &"bonk" -> seconds left (kept in step on every peer by the mode's RPCs)
+var protect_left := 0.0 ## after a respawn: can't be hurt, blinks
+var has_life := false ## Brawl extra life
+var _base_tuning: MovementTuning
 var name_tag: Label3D
 ## Who deals damage on hits: set by mode/net. Callable(attacker: Actor, target: Node3D, attack_id: StringName)
 var hit_router: Callable
@@ -146,6 +152,59 @@ func is_dead() -> bool:
 	return stats.is_dead()
 
 
+# --- pickups: buffs, heals, protection -------------------------------------
+
+func heal(amount: int) -> void:
+	if not stats.is_dead():
+		stats.health = mini(stats.max_health, stats.health + amount)
+
+
+## Start or refresh a timed power-up.
+func add_buff(kind: StringName, seconds: float) -> void:
+	buffs[kind] = seconds
+	if kind == &"speed":
+		_apply_speed(true)
+
+
+func protect(seconds: float) -> void:
+	protect_left = seconds
+
+
+func tick_buffs(dt: float) -> void:
+	for k in buffs.keys():
+		buffs[k] -= dt
+		if buffs[k] <= 0.0:
+			buffs.erase(k)
+			if k == &"speed":
+				_apply_speed(false)
+	if protect_left > 0.0:
+		protect_left -= dt
+		if rig != null:
+			rig.visible = protect_left <= 0.0 or fmod(protect_left, 0.1) > 0.05
+
+
+func _apply_speed(on: bool) -> void:
+	if on:
+		if _base_tuning == null:
+			_base_tuning = model.tuning
+			var t: MovementTuning = _base_tuning.duplicate()
+			t.walk_speed *= SPEED_BUFF
+			t.sprint_speed *= SPEED_BUFF
+			model.tuning = t
+	elif _base_tuning != null:
+		model.tuning = _base_tuning
+		_base_tuning = null
+
+
+## Damage multiplier this actor's hits carry (levels and Big Bonk).
+func hit_mult() -> float:
+	return stats.damage_mult * (BONK_BUFF if buffs.has(&"bonk") else 1.0)
+
+
+func knock_mult() -> float:
+	return BONK_BUFF if buffs.has(&"bonk") else 1.0
+
+
 func is_local() -> bool:
 	return source != null
 
@@ -162,6 +221,7 @@ func grounded() -> bool:
 
 func _physics_process(dt: float) -> void:
 	stats.tick(dt)
+	tick_buffs(dt)
 	if not is_multiplayer_authority():
 		_remote_physics(dt)
 		return
@@ -326,15 +386,15 @@ func _on_hitbox_hit(target: Node3D) -> void:
 	if hit_router.is_valid():
 		hit_router.call(self, target, id)
 	elif target.has_method("receive_hit"):
-		target.receive_hit(id, global_position, stats.damage_mult)
+		target.receive_hit(id, global_position, hit_mult(), self, false, knock_mult())
 	hit_landed.emit(target, id)
 
 
 ## Applies a resolved hit (damage already validated by whoever owns hit rules).
 ## trusted: the host already validated this hit, so every machine applies it the same way.
-func receive_hit(attack_id: StringName, from_pos: Vector3, mult := 1.0, attacker: Node3D = null, trusted := false) -> int:
+func receive_hit(attack_id: StringName, from_pos: Vector3, mult := 1.0, attacker: Node3D = null, trusted := false, kb_mult := 1.0) -> int:
 	var d := Attacks.get_def(attack_id)
-	if d == null or is_dead():
+	if d == null or is_dead() or protect_left > 0.0:
 		return 0
 	var invuln := false if trusted else move_state.is_invulnerable()
 	var applied := stats.take_damage(int(round(d.damage * mult)), invuln)
@@ -343,7 +403,7 @@ func receive_hit(attack_id: StringName, from_pos: Vector3, mult := 1.0, attacker
 	var dir := global_position - from_pos
 	dir.y = 0.0
 	dir = dir.normalized() if dir.length() > 0.01 else -visual.global_basis.z
-	velocity = dir * d.knockback + Vector3.UP * (2.0 + d.knockback * 0.35)
+	velocity = dir * d.knockback * kb_mult + Vector3.UP * (2.0 + d.knockback * 0.35)
 	move_state.velocity = velocity
 	stagger_left = STAGGER_TIME + (0.15 if d.heavy else 0.0)
 	runner.cancel()
