@@ -360,42 +360,60 @@ func _build_hat(id: StringName, r: float) -> void:
 
 
 func _build_weapon(id: StringName) -> void:
+	build_weapon_mesh(weapon, id, mats)
+
+
+## Builds a weapon's meshes under parent (held weapons and pickups share this).
+## The handle end is at the origin and the weapon points up +Y.
+static func build_weapon_mesh(parent: Node3D, id: StringName, mats_out: Array = []) -> void:
 	match id:
 		&"baguette":
-			var b := _mesh(weapon, _capsule(0.09, 1.05), Color("e3a857"), true)
+			var b := _smesh(parent, mats_out, _capsule(0.09, 1.05), Color("e3a857"), true)
 			b.position.y = 0.42
 			for k in 4:
-				var cut := _mesh(weapon, _box(Vector3(0.12, 0.03, 0.04)), Color("f6dca0"))
+				var cut := _smesh(parent, mats_out, _box(Vector3(0.12, 0.03, 0.04)), Color("f6dca0"))
 				cut.position = Vector3(0, 0.12 + k * 0.2, -0.085)
 				cut.rotation.z = 0.6
 		&"fish":
-			var f := _mesh(weapon, _capsule(0.13, 0.75), Color("ff9a3c"), true)
+			var f := _smesh(parent, mats_out, _capsule(0.13, 0.75), Color("ff9a3c"), true)
 			f.position.y = 0.48
 			f.scale = Vector3(0.6, 1, 1)
-			var tail := _mesh(weapon, _cone(0.16, 0.25), Color("ff9a3c"), true)
+			var tail := _smesh(parent, mats_out, _cone(0.16, 0.25), Color("ff9a3c"), true)
 			tail.position.y = 0.05
 			tail.rotation.x = PI
-			var eye := _mesh(weapon, _sphere(0.035, 0.07), INK)
+			var eye := _smesh(parent, mats_out, _sphere(0.035, 0.07), INK)
 			eye.position = Vector3(0, 0.72, -0.1)
-			var handle := _mesh(weapon, _cyl(0.035, 0.2), Color("5aa9ff"))
+			var handle := _smesh(parent, mats_out, _cyl(0.035, 0.2), Color("5aa9ff"))
 			handle.position.y = -0.05
 		&"spoon":
-			var handle := _mesh(weapon, _cyl(0.04, 0.8), Color("c9cbd8"), true)
+			var handle := _smesh(parent, mats_out, _cyl(0.04, 0.8), Color("c9cbd8"), true)
 			handle.position.y = 0.3
-			var bowl := _mesh(weapon, _sphere(0.2, 0.4), Color("dfe1ee"), true)
+			var bowl := _smesh(parent, mats_out, _sphere(0.2, 0.4), Color("dfe1ee"), true)
 			bowl.position.y = 0.82
 			bowl.scale = Vector3(1, 1.3, 0.35)
 		&"pool_noodle":
-			var n := _mesh(weapon, _cyl(0.08, 1.3), Color("ff4fd8"), true)
+			var n := _smesh(parent, mats_out, _cyl(0.08, 1.3), Color("ff4fd8"), true)
 			n.position.y = 0.6
+		&"mega_mallet":
+			var handle := _smesh(parent, mats_out, _cyl(0.05, 1.1), Color("8a5a33"), true)
+			handle.position.y = 0.45
+			var head := _smesh(parent, mats_out, _box(Vector3(0.62, 0.36, 0.36)), Color("c98a4b"), true, 0.03)
+			head.position.y = 1.05
+			for side in [-1.0, 1.0]:
+				var band := _smesh(parent, mats_out, _box(Vector3(0.07, 0.4, 0.4)), Color("ffd23f"), true)
+				band.position = Vector3(0.22 * side, 1.05, 0)
 
 
 func _mesh(parent: Node3D, m: Mesh, color: Color, outline := false, thickness := 0.022) -> MeshInstance3D:
+	return _smesh(parent, mats, m, color, outline, thickness)
+
+
+static func _smesh(parent: Node3D, mats_out: Array, m: Mesh, color: Color, outline := false, thickness := 0.022) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = m
 	var mat := Toon.material(color, outline, thickness)
 	mi.material_override = mat
-	mats.append(mat)
+	mats_out.append(mat)
 	parent.add_child(mi)
 	return mi
 

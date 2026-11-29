@@ -13,6 +13,15 @@ const WEAPONS := {
 	&"baguette": "Baguette", &"fish": "Rubber Fish", &"spoon": "Giant Spoon", &"pool_noodle": "Pool Noodle",
 }
 
+## Weapons that only exist as Brawl pickups (never in the customizer).
+const PICKUP_WEAPONS := {
+	&"mega_mallet": "Mega Mallet",
+}
+
+
+static func weapon_name(id: StringName) -> String:
+	return WEAPONS.get(id, PICKUP_WEAPONS.get(id, String(id)))
+
 
 static func table(kind: StringName) -> Dictionary:
 	match kind:

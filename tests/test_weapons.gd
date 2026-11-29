@@ -99,3 +99,24 @@ func test_swap_mid_swing_is_clean() -> void:
 	await wait_physics(2)
 	assert_true(a.runner.current != null, "new swing started")
 	assert_eq(a.runner.current.id, &"light1@spoon")
+
+
+func test_mallet_builds_and_is_not_customizable() -> void:
+	var holder := add(Node3D.new()) as Node3D
+	BeanRig.build_weapon_mesh(holder, &"mega_mallet")
+	assert_true(holder.get_child_count() >= 2, "mallet has a handle and a head")
+	assert_true(not (&"mega_mallet" in PartCatalog.ids(&"weapon")), "not in the customizer")
+	assert_true(Customization.from_dict({"weapon": "mega_mallet"}).weapon != &"mega_mallet", "can't be smuggled in via a profile")
+	assert_eq(PartCatalog.weapon_name(&"mega_mallet"), "Mega Mallet")
+	assert_eq(PartCatalog.weapon_name(&"fish"), "Rubber Fish")
+
+
+func test_actor_holding_mallet_rebuilds_mesh() -> void:
+	var p := _pair()
+	var a: Actor = p[0]
+	await wait_frames(1)
+	a.set_weapon(&"mega_mallet")
+	await wait_frames(1)
+	assert_eq(a.weapon, &"mega_mallet")
+	assert_true(a.rig.weapon.get_child_count() >= 2, "mallet mesh in hand")
+	Net.leave()
