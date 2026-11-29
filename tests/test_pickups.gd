@@ -252,3 +252,21 @@ func test_hud_shows_weapon_buffs_and_life() -> void:
 	bot.apply_pickup(&"life", &"")
 	assert_true(bot.name_tag.text.begins_with("♥"), "others see who holds a life: " + bot.name_tag.text)
 	Net.leave()
+
+
+func test_two_fighters_on_a_weapon_pile_dont_swap_forever() -> void:
+	var b := await _brawl()
+	_freeze_bots(b)
+	var me: Actor = b.local_actor
+	var bot: Actor = b.get_tree().get_nodes_in_group(&"bots")[0]
+	var i := _spot_index(b, &"weapon")
+	me.set_weapon(&"baguette")
+	bot.set_weapon(&"spoon")
+	b.restock(i, &"weapon", &"fish")
+	var swaps := [0]
+	for a in [me, bot]:
+		_place(a, b.spots[i].pos)
+		a.picked_up.connect(func(_k, _w): swaps[0] += 1)
+	await wait_physics(180)
+	assert_true(swaps[0] <= 2, "weapons changed hands %d times in 3 s" % swaps[0])
+	Net.leave()

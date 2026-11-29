@@ -6,6 +6,7 @@ const ARENA_RADIUS := 90.0
 const STORM_SHADER := preload("res://fx/storm_wall.gdshader")
 const VIGNETTE_SHADER := preload("res://fx/storm_vignette.gdshader")
 const SPAWN_RADIUS := Vector2(60.0, 75.0)
+const DROP_BLOCK_RADIUS := 2.5
 const SPAWN_SPACING := 15.0 ## nobody starts within this of anyone else
 const SPAWN_JITTER := 0.12 ## radians either way around the slot
 
@@ -315,7 +316,11 @@ func take(i: int, a: Actor) -> void:
 		at.y = maxf(at.y - 0.1, 0.0) if a.is_on_floor() else at.y
 		_drop_left[_drop_seq] = PickupRules.DROP_LIFETIME
 		_set_pickup.rpc(_drop_seq, &"weapon" if old != &"mega_mallet" else &"mallet", old, true, at)
-		pickups[_drop_seq].blocked = a
+		# Everyone standing here now (not just the dropper) must step away before grabbing it,
+		# or two fighters on one spot trade weapons every tick.
+		for f in living_fighters():
+			if Vector2(f.global_position.x - at.x, f.global_position.z - at.z).length() <= DROP_BLOCK_RADIUS:
+				pickups[_drop_seq].blocked.append(f)
 
 
 func _grab_pickups() -> void:
@@ -327,9 +332,9 @@ func _grab_pickups() -> void:
 		for f: Actor in fs:
 			var d := f.global_position - p.global_position
 			var flat := Vector2(d.x, d.z).length()
-			if p.blocked == f:
-				if flat > 2.5:
-					p.blocked = null
+			if f in p.blocked:
+				if flat > DROP_BLOCK_RADIUS:
+					p.blocked.erase(f)
 				continue
 			if flat > PickupRules.TAKE_RADIUS or d.y < -0.6 or d.y > 1.8:
 				continue

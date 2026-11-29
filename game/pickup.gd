@@ -16,7 +16,7 @@ var index := 0
 var kind: StringName = &""
 var weapon: StringName = &""
 var available := false
-var blocked: Node3D ## a fighter who just dropped this weapon can't grab it until they step away
+var blocked: Array = [] ## fighters standing here when it was dropped; each can grab it only after stepping away
 
 var _icon: Node3D
 var _pad: MeshInstance3D
