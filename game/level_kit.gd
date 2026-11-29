@@ -49,6 +49,9 @@ static func setup_environment(root: Node3D, edges := true) -> void:
 		qm.size = Vector2(2, 2)
 		var em := ShaderMaterial.new()
 		em.shader = EDGE_SHADER
+		# Draw first among transparent things: this pass repaints the screen from the
+		# opaque-only screen texture, so anything see-through drawn before it is erased.
+		em.render_priority = Material.RENDER_PRIORITY_MIN
 		qm.material = em
 		quad.mesh = qm
 		quad.extra_cull_margin = 16384.0

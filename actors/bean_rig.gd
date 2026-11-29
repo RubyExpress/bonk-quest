@@ -6,9 +6,12 @@ extends Node3D
 const SKIN_DARK := 0.82
 const INK := Color(0.09, 0.06, 0.14)
 const WHITE := Color(0.98, 0.97, 0.95)
+const FADE_SHADER := preload("res://fx/toon_fade.gdshader")
 
 var look: Customization
 var mats: Array[ShaderMaterial] = []
+var fade := 1.0 ## 1 = solid; below 1 the bean is see-through (your own bean, when it hides the view)
+var _outlines := {} ## ShaderMaterial -> its outline next_pass, kept while faded
 
 var body: Node3D ## squash/stretch pivot at the feet
 var torso: MeshInstance3D
@@ -39,6 +42,7 @@ func apply(c: Customization) -> void:
 		remove_child(ch)
 		ch.queue_free()
 	mats.clear()
+	_outlines.clear()
 	legs.clear()
 	pupils.clear()
 	propeller = null
@@ -91,6 +95,38 @@ func apply(c: Customization) -> void:
 	weapon.rotation_degrees = Vector3(-90, 0, 0)
 	hand.add_child(weapon)
 	_build_weapon(c.weapon)
+	if fade < 1.0:
+		var f := fade
+		fade = 1.0
+		set_fade(f)
+
+
+## See-through amount for every part. Solid beans keep the cheaper opaque shader and outlines.
+func set_fade(a: float) -> void:
+	a = clampf(a, 0.0, 1.0)
+	var was_solid := fade >= 0.999
+	var solid := a >= 0.999
+	fade = 1.0 if solid else a
+	for m in mats:
+		if solid:
+			if not was_solid:
+				m.shader = Toon.TOON_SHADER
+				if _outlines.has(m):
+					m.next_pass = _outlines[m]
+		else:
+			if was_solid:
+				if m.next_pass != null:
+					_outlines[m] = m.next_pass
+					m.next_pass = null
+				m.shader = FADE_SHADER
+			m.set_shader_parameter("alpha", fade)
+
+
+## Rough radius of the widest part (belly or head), for line-of-sight checks.
+func view_radius() -> float:
+	if look == null:
+		return 0.5
+	return maxf(0.34 * look.belly, 0.32 * look.head_scale) + 0.08
 
 
 ## Total visual height (for name tags, lock-on markers).

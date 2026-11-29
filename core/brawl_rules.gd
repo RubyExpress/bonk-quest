@@ -35,3 +35,16 @@ static func bot_names(n: int, rng: RandomNumberGenerator) -> Array[String]:
 		out.append("Bot " + pool[k])
 		pool.remove_at(k)
 	return out
+
+
+## A random order for the n spawn slots, so nobody starts in the same spot every match.
+static func spawn_order(n: int, rng: RandomNumberGenerator) -> Array[int]:
+	var out: Array[int] = []
+	for i in n:
+		out.append(i)
+	for i in range(n - 1, 0, -1):
+		var j := rng.randi() % (i + 1)
+		var tmp := out[i]
+		out[i] = out[j]
+		out[j] = tmp
+	return out

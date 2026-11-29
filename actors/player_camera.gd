@@ -6,6 +6,10 @@ const HEIGHT := 1.5
 const ARM_LENGTH := 4.5
 const FOLLOW := 12.0
 const STICK_SPEED := 3.2 ## rad/s at full stick
+const FADE_ALPHA := 0.25 ## how see-through your bean gets when it hides someone
+const FADE_SPEED := 6.0
+const FADE_RANGE := 18.0 ## only fighters this close count
+const CLOSE_FADE := 1.6 ## camera squeezed this close to the bean (wall behind you) also fades
 
 var target: Actor
 var mouse_sensitivity := 0.0025
@@ -99,6 +103,7 @@ func _process(dt: float) -> void:
 	var goal := target.get_global_transform_interpolated().origin + Vector3.UP * HEIGHT
 	global_position = global_position.lerp(goal, clampf(FOLLOW * dt, 0.0, 1.0))
 	rotation = Vector3(pitch, yaw, 0.0)
+	_update_self_fade(dt)
 	if shake_time > 0.0:
 		shake_time -= dt
 		var s := shake_strength * clampf(shake_time * 4.0, 0.0, 1.0)
@@ -109,3 +114,76 @@ func _process(dt: float) -> void:
 			shake_strength = 0.0
 			cam.h_offset = 0.0
 			cam.v_offset = 0.0
+
+
+## Fade your own bean while it stands between the camera and another fighter,
+## or while the camera is pressed up against it.
+func _update_self_fade(dt: float) -> void:
+	if target.rig == null:
+		return
+	var want := FADE_ALPHA if _self_blocks_view() else 1.0
+	var f := move_toward(target.rig.fade, want, FADE_SPEED * dt)
+	if not is_equal_approx(f, target.rig.fade):
+		target.rig.set_fade(f)
+
+
+func _self_blocks_view() -> bool:
+	if cam == null or not cam.is_inside_tree():
+		return false
+	var eye := cam.global_position
+	var feet := target.global_position
+	var top := target.rig.top_height()
+	var radius := target.rig.view_radius()
+	var center := feet + Vector3.UP * top * 0.5
+	if eye.distance_to(center) < CLOSE_FADE + radius:
+		return true
+	var fwd := -cam.global_basis.z
+	for n in get_tree().get_nodes_in_group(&"lockable"):
+		if n == target or not (n is Node3D) or not n.is_inside_tree():
+			continue
+		if n.has_method("is_dead") and n.is_dead():
+			continue
+		var p: Vector3 = n.global_position + Vector3.UP * 1.0
+		if p.distance_to(feet) > FADE_RANGE or (p - eye).normalized().dot(fwd) < 0.5:
+			continue
+		if blocks_view(eye, p, feet, top, radius):
+			return true
+	return false
+
+
+## True when the line from the eye to a point passes through a standing bean
+## (a vertical capsule from feet to feet + top, of the given radius) before reaching the point.
+static func blocks_view(eye: Vector3, point: Vector3, feet: Vector3, top: float, radius: float) -> bool:
+	var seg := point - eye
+	var length := seg.length()
+	if length < 0.001:
+		return false
+	var dir := seg / length
+	# Closest approach between the sight line and the bean's vertical axis.
+	var a := feet
+	var b := feet + Vector3.UP * top
+	var axis := b - a
+	var w := eye - a
+	var aa := dir.dot(dir)
+	var bb := dir.dot(axis)
+	var cc := axis.dot(axis)
+	var dd := dir.dot(w)
+	var ee := axis.dot(w)
+	var denom := aa * cc - bb * bb
+	var s := 0.0
+	var t := 0.0
+	if denom > 0.0001:
+		s = clampf((bb * ee - cc * dd) / denom, 0.0, length)
+		t = clampf((aa * ee - bb * dd) / denom, 0.0, 1.0)
+	else:
+		t = clampf(ee / cc, 0.0, 1.0)
+	# Re-project after clamping so both points are consistent.
+	var on_axis := a + axis * t
+	s = clampf((on_axis - eye).dot(dir), 0.0, length)
+	var on_line := eye + dir * s
+	t = clampf((on_line - a).dot(axis) / cc, 0.0, 1.0)
+	on_axis = a + axis * t
+	# The bean must sit between the eye and the point, not behind the point.
+	if s >= length - radius:
+		return false
+	return on_line.distance_to(on_axis) < radius

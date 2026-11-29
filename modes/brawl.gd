@@ -3,11 +3,19 @@ extends ModeBase
 
 const FIGHTERS := 8
 const ARENA_RADIUS := 60.0
+const STORM_SHADER := preload("res://fx/storm_wall.gdshader")
+const VIGNETTE_SHADER := preload("res://fx/storm_vignette.gdshader")
+const SPAWN_RADIUS := Vector2(36.0, 46.0)
 
 var ring := RingSchedule.new()
 var match_time := 0.0
 var clock_running := false
 var ring_wall: MeshInstance3D
+var ring_base: MeshInstance3D
+var storm_tint: ColorRect
+var _tint := 0.0
+var _slots: Array[int] = []
+var _taken: Array[Vector3] = []
 var _ring_tick := 0.0
 var _check := 0.0
 var _over := false
@@ -41,36 +49,89 @@ func build_level() -> void:
 	for k in 6:
 		LevelKit.box(self, Vector3(3, 0.5, 1.4), Vector3(0, 0.25 + k * 0.5, 7.0 - k * 0.9), P.wood)
 	LevelKit.ramp(self, Vector3(2.4, 0.4, 5.0), Vector3(3.7, 4.2, 0), -20.0, 90.0, P.wood)
-	# The ring wall: an open cylinder scaled to the current radius.
-	ring_wall = MeshInstance3D.new()
+	# The storm: a glowing open cylinder scaled to the current radius, plus a bright band on the floor.
+	ring_wall = _ring_mesh(40.0)
+	var m := ShaderMaterial.new()
+	m.shader = STORM_SHADER
+	ring_wall.material_override = m
+	ring_wall.position.y = 10.0
+	add_child(ring_wall)
+	ring_base = _ring_mesh(0.35)
+	var bm := StandardMaterial3D.new()
+	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	bm.albedo_color = Color(1.0, 0.35, 0.7)
+	ring_base.material_override = bm
+	ring_base.position.y = 0.17
+	add_child(ring_base)
+	_update_ring_visual()
+
+
+func _ring_mesh(height: float) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
 	cm.top_radius = 1.0
 	cm.bottom_radius = 1.0
-	cm.height = 40.0
+	cm.height = height
 	cm.cap_top = false
 	cm.cap_bottom = false
 	cm.radial_segments = 96
-	ring_wall.mesh = cm
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.albedo_color = Color(1.0, 0.3, 0.6, 0.22)
-	ring_wall.material_override = m
-	ring_wall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ring_wall.position.y = 10.0
-	add_child(ring_wall)
-	_update_ring_visual()
+	mi.mesh = cm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
 
 
 func _ready() -> void:
 	player_team = 0 # everyone for themselves
 	super._ready()
+	var layer := CanvasLayer.new()
+	layer.layer = -1 # under the HUD
+	add_child(layer)
+	storm_tint = ColorRect.new()
+	storm_tint.set_anchors_preset(Control.PRESET_FULL_RECT)
+	storm_tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vm := ShaderMaterial.new()
+	vm.shader = VIGNETTE_SHADER
+	storm_tint.material = vm
+	layer.add_child(storm_tint)
 
 
+## Host: slots around the arena edge are dealt out in a random order each match,
+## nudged a little, and moved if they land inside a crate.
 func spawn_point(i: int) -> Vector3:
-	var a := TAU * i / FIGHTERS
-	return Vector3(cos(a) * 42.0, 0.3, sin(a) * 42.0)
+	if _slots.is_empty():
+		var rng := RandomNumberGenerator.new()
+		rng.randomize()
+		_slots = BrawlRules.spawn_order(FIGHTERS, rng)
+	var slot := _slots[i % FIGHTERS]
+	var base := TAU * slot / FIGHTERS
+	var fallback := Vector3(cos(base) * 42.0, 0.3, sin(base) * 42.0)
+	for attempt in 16:
+		var a := base + randf_range(-0.3, 0.3)
+		var r := randf_range(SPAWN_RADIUS.x, SPAWN_RADIUS.y)
+		var p := Vector3(cos(a) * r, 0.3, sin(a) * r)
+		if is_clear(p):
+			_taken.append(p)
+			return p
+	_taken.append(fallback)
+	return fallback
+
+
+## Room for a bean here: no level geometry and nobody else spawning within a few meters.
+func is_clear(p: Vector3) -> bool:
+	for q in _taken:
+		if Vector2(p.x - q.x, p.z - q.z).length() < 4.0:
+			return false
+	if not is_inside_tree():
+		return true
+	var shape := CapsuleShape3D.new()
+	shape.radius = 0.8
+	shape.height = 2.0
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = shape
+	q.transform = Transform3D(Basis(), p + Vector3.UP * 1.3)
+	q.collision_mask = 1
+	return get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty()
 
 
 func make_custom(data: Dictionary) -> Node:
@@ -146,6 +207,18 @@ func _update_ring_visual() -> void:
 		return
 	var r := maxf(ring.radius_at(match_time), 0.05)
 	ring_wall.scale = Vector3(r, 1.0, r)
+	ring_base.scale = Vector3(r, 1.0, r)
+	_update_storm_tint()
+
+
+func _update_storm_tint() -> void:
+	if storm_tint == null:
+		return
+	var outside := false
+	if local_actor != null and is_instance_valid(local_actor) and not local_actor.is_dead() and clock_running:
+		outside = ring.is_outside(local_actor.global_position, Vector3.ZERO, match_time)
+	_tint = move_toward(_tint, 1.0 if outside else 0.0, get_process_delta_time() * 3.0)
+	(storm_tint.material as ShaderMaterial).set_shader_parameter("strength", _tint)
 
 
 func _update_spectator() -> void:
