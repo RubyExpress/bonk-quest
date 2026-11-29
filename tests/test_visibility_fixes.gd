@@ -87,7 +87,7 @@ func test_practice_brawl_runs_with_storm_and_clear_spawns() -> void:
 	add(b)
 	assert_true(await until(func(): return b.started and b.hud != null, 3.0))
 	b.match_time = 48.0
-	b.local_actor.global_position = Vector3(55, 0.3, 0) # outside the 40 m ring
+	b.local_actor.global_position = Vector3(b.ring.radius_at(48.0) + 8.0, 0.3, 0) # just outside the ring
 	await wait_frames(30)
 	assert_true(b._tint > 0.3, "edge tint shows outside the storm, got %f" % b._tint)
 	var spots: Array = b.fighters().map(func(f): return f.global_position)

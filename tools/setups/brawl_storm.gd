@@ -5,7 +5,7 @@ extends RefCounted
 static func setup(root: Node) -> void:
 	for i in 30:
 		await root.get_tree().process_frame
-	root.match_time = 48.0 # ring holding at 40 m
+	root.match_time = 70.0 # ring at 62 m, holding
 	var a: Actor = root.local_actor
 	if a == null:
 		return
