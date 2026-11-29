@@ -21,6 +21,10 @@ var _lock: Label
 var _stats_panel: PanelContainer
 var _stats_label: Label
 var _points_label: Label
+var _weapon_label: Label
+var _life_label: Label
+var _buff_box: VBoxContainer
+var _buff_keys: Array = []
 
 
 func _ready() -> void:
@@ -43,6 +47,21 @@ func _ready() -> void:
 	lvl_row.add_child(_lvl)
 	_xp = _bar(lvl_row, Color("ffe14d"), Vector2(180, 14))
 	_xp.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_life_label = Label.new()
+	_life_label.text = "  ♥ EXTRA LIFE"
+	_life_label.add_theme_color_override("font_color", Color("ff5cc8"))
+	_life_label.visible = false
+	lvl_row.add_child(_life_label)
+	_buff_box = VBoxContainer.new()
+	_buff_box.add_theme_constant_override("separation", 4)
+	bars.add_child(_buff_box)
+
+	_weapon_label = Label.new()
+	_weapon_label.add_theme_font_size_override("font_size", 26)
+	_weapon_label.anchor_top = 1.0
+	_weapon_label.anchor_bottom = 1.0
+	_weapon_label.position = Vector2(24, -70)
+	root.add_child(_weapon_label)
 
 	_boss_box = VBoxContainer.new()
 	_boss_box.anchor_left = 0.2
@@ -191,6 +210,9 @@ func _process(dt: float) -> void:
 		_xp.set_values(lv.xp, Leveling.xp_to_next(lv.level), dt)
 		_points_label.text = "Points to spend: %d" % lv.unspent
 		_stats_label.text = "Vigor %d   Endurance %d   Strength %d" % [lv.points[&"vigor"], lv.points[&"endurance"], lv.points[&"strength"]]
+		_weapon_label.text = "⚔ " + PartCatalog.weapon_name(actor.weapon)
+		_life_label.visible = actor.has_life
+		_update_buffs(dt)
 		var lt := actor.lock_target
 		var cam := get_viewport().get_camera_3d()
 		if lt != null and is_instance_valid(lt) and cam != null:
@@ -214,3 +236,27 @@ func _process(dt: float) -> void:
 		_toast_time -= dt
 		if _toast_time <= 0.0:
 			_toast.visible = false
+
+
+
+## One draining bar per active power-up, under the stamina bar.
+func _update_buffs(dt: float) -> void:
+	var keys := actor.buffs.keys()
+	keys.sort()
+	if keys != _buff_keys:
+		_buff_keys = keys
+		for ch in _buff_box.get_children():
+			_buff_box.remove_child(ch)
+			ch.queue_free()
+		for k in keys:
+			var row := HBoxContainer.new()
+			var l := Label.new()
+			l.text = "SPEED " if k == &"speed" else "BIG BONK "
+			l.add_theme_font_size_override("font_size", 16)
+			row.add_child(l)
+			var bar := _bar(row, Pickup.COLORS.get(k, Color.WHITE), Vector2(160, 12))
+			bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			_buff_box.add_child(row)
+	for i in keys.size():
+		var bar := _buff_box.get_child(i).get_child(1) as HudBar
+		bar.set_values(actor.buffs[keys[i]], PickupRules.BUFF_TIME, dt)

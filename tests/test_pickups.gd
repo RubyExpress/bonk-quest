@@ -233,3 +233,22 @@ func test_client_pickup_applies_on_owner() -> void:
 	await wait_frames(10)
 	assert_true(not host_copy.has_life, "host ignores pickups claimed by a client")
 	await _teardown([h, c])
+
+
+func test_hud_shows_weapon_buffs_and_life() -> void:
+	var b := await _brawl()
+	var me: Actor = b.local_actor
+	var hud: Hud = b.hud
+	me.apply_pickup(&"weapon", &"fish")
+	me.apply_pickup(&"life", &"")
+	me.apply_pickup(&"speed", &"")
+	await wait_frames(3)
+	assert_true(hud._weapon_label.text.contains("Rubber Fish"), "weapon shown: " + hud._weapon_label.text)
+	assert_true(hud._life_label.visible, "extra life shown")
+	assert_eq(hud._buff_box.get_child_count(), 1, "one buff bar")
+	assert_true((hud._buff_box.get_child(0).get_child(0) as Label).text.contains("SPEED"))
+	assert_true(hud._toast.visible and hud._toast.text != "", "pickup toast")
+	var bot: Actor = b.get_tree().get_nodes_in_group(&"bots")[0]
+	bot.apply_pickup(&"life", &"")
+	assert_true(bot.name_tag.text.begins_with("♥"), "others see who holds a life: " + bot.name_tag.text)
+	Net.leave()

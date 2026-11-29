@@ -129,7 +129,7 @@ func _update_name_tag() -> void:
 		name_tag.pixel_size = 0.005
 		name_tag.outline_modulate = Color(0.12, 0.08, 0.2)
 		add_child(name_tag)
-	name_tag.text = look.display_name
+	name_tag.text = ("♥ " if has_life else "") + look.display_name
 	name_tag.position.y = rig.top_height() + 0.15
 	name_tag.visible = not is_local()
 

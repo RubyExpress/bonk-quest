@@ -77,6 +77,7 @@ func _ring_mesh(height: float) -> MeshInstance3D:
 
 func _ready() -> void:
 	player_team = 0 # everyone for themselves
+	local_actor_spawned.connect(_on_local_spawned)
 	super._ready()
 	var layer := CanvasLayer.new()
 	layer.layer = -1 # under the HUD
@@ -306,6 +307,8 @@ func take(i: int, a: Actor) -> void:
 	elif p.kind != &"mallet":
 		_restock_left[i] = PickupRules.respawn_time(p.kind)
 	a.apply_pickup.rpc(p.kind, p.weapon)
+	if p.kind == &"mallet" and a != local_actor:
+		_announce.rpc(a.look.display_name + " grabbed the Mega Mallet!")
 	if (p.kind == &"weapon" or p.kind == &"mallet") and old != a.weapon:
 		_drop_seq += 1
 		var at := a.global_position
@@ -399,6 +402,7 @@ func _on_fighter_died(a: Actor) -> void:
 		return
 	if a.has_life and BrawlRules.can_respawn(ring.radius_at(match_time)):
 		_set_life.rpc(actors_root.get_path_to(a), false)
+		_life_used.rpc(actors_root.get_path_to(a))
 		_respawning[a] = BrawlRules.RESPAWN_DELAY
 
 
@@ -455,3 +459,38 @@ func _protect(path: NodePath, seconds: float) -> void:
 	var a := actors_root.get_node_or_null(path) as Actor
 	if a != null:
 		a.protect(seconds)
+
+
+
+# --- messages ---------------------------------------------------------------------
+
+func _on_local_spawned(a: Actor) -> void:
+	a.picked_up.connect(_on_local_picked_up)
+
+
+func _on_local_picked_up(kind: StringName, weapon_id: StringName) -> void:
+	if hud == null:
+		return
+	if kind == &"life":
+		hud.toast("♥ EXTRA LIFE! You'll come back once.", 3.0)
+	elif kind == &"weapon" or kind == &"mallet":
+		hud.toast("Picked up " + PartCatalog.weapon_name(weapon_id), 2.0)
+	else:
+		hud.toast(PickupRules.label(kind, weapon_id) + "!", 1.5)
+
+
+@rpc("authority", "call_local", "reliable")
+func _announce(text: String) -> void:
+	if hud != null:
+		hud.toast(text, 3.0)
+
+
+@rpc("authority", "call_local", "reliable")
+func _life_used(path: NodePath) -> void:
+	var a := actors_root.get_node_or_null(path) as Actor
+	if a == null or hud == null:
+		return
+	if a == local_actor:
+		hud.toast("EXTRA LIFE USED! Back in 2...", 2.5)
+	else:
+		hud.toast(a.look.display_name + " is coming back!", 2.5)
