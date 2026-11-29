@@ -48,3 +48,13 @@ static func spawn_order(n: int, rng: RandomNumberGenerator) -> Array[int]:
 		out[i] = out[j]
 		out[j] = tmp
 	return out
+
+
+const MIN_RESPAWN_RADIUS := 3.0
+const RESPAWN_DELAY := 2.0
+const RESPAWN_PROTECT := 2.0
+
+
+## An extra life only brings you back while there's still room inside the storm.
+static func can_respawn(ring_radius: float) -> bool:
+	return ring_radius >= MIN_RESPAWN_RADIUS

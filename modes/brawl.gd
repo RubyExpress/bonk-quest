@@ -17,6 +17,9 @@ var _drop_left := {} ## host: drop index -> seconds until it disappears
 var _drop_seq := 1000
 var _mallet_out := false
 var _rng := RandomNumberGenerator.new()
+var _respawning := {} ## host: Actor -> seconds until it comes back (extra life)
+var last_result := {}
+var _local_dead_time := 0.0
 var match_time := 0.0
 var clock_running := false
 var ring_wall: MeshInstance3D
@@ -138,6 +141,7 @@ func make_custom(data: Dictionary) -> Node:
 	b.hit_router = Net.route_hit
 	b.add_to_group(&"fighters")
 	b.add_to_group(&"bots")
+	b.died.connect(_on_fighter_died)
 	if multiplayer.is_server():
 		var brain := BotBrain.new(int(data.seed))
 		brain.ring = ring
@@ -149,6 +153,7 @@ func make_custom(data: Dictionary) -> Node:
 func _make_player(data: Dictionary) -> Actor:
 	var a := super._make_player(data)
 	a.add_to_group(&"fighters")
+	a.died.connect(_on_fighter_died)
 	return a
 
 
@@ -221,7 +226,14 @@ func _update_spectator() -> void:
 	if camera == null or local_actor == null or not is_instance_valid(local_actor):
 		return
 	if not local_actor.is_dead():
+		_local_dead_time = 0.0
+		if camera.target != local_actor:
+			camera.target = local_actor # back from an extra-life respawn
+			_spectating = null
 		return
+	_local_dead_time += get_process_delta_time()
+	if _local_dead_time < BrawlRules.RESPAWN_DELAY + 1.0:
+		return # stay on your own bean for a moment (you might be coming back)
 	if _spectating == null or not is_instance_valid(_spectating) or _spectating.is_dead():
 		var alive := living_fighters()
 		if alive.is_empty():
@@ -243,8 +255,9 @@ func _physics_process(dt: float) -> void:
 				Net.force_hit(f, &"ring" if f.global_position.y > -5.0 else &"fall")
 	_grab_pickups()
 	tick_pickups(dt)
+	_tick_respawns(dt)
 	_check -= dt
-	if _check <= 0.0:
+	if _check <= 0.0 and _respawning.is_empty(): # never end while someone is coming back
 		_check = 0.25
 		var r := BrawlRules.result(living_fighters().map(func(f): return f.look.display_name))
 		if r.done:
@@ -253,6 +266,7 @@ func _physics_process(dt: float) -> void:
 
 func _finish(r: Dictionary) -> void:
 	_over = true
+	last_result = r
 	print("BRAWL OVER at %.1f s: %s" % [match_time, BrawlRules.banner(r)])
 	banner.rpc(BrawlRules.banner(r), 6.0)
 	_stop_clock.rpc()
@@ -374,3 +388,69 @@ func pickup_list() -> Array:
 			"available": p.available, "path": spots[p.index].path if p.index < spots.size() else [],
 		})
 	return out
+
+
+
+# --- extra lives (host) ----------------------------------------------------------
+
+func _on_fighter_died(a: Actor) -> void:
+	if not multiplayer.is_server() or _over or not started:
+		return
+	if a.has_life and BrawlRules.can_respawn(ring.radius_at(match_time)):
+		_set_life.rpc(actors_root.get_path_to(a), false)
+		_respawning[a] = BrawlRules.RESPAWN_DELAY
+
+
+func _tick_respawns(dt: float) -> void:
+	for a in _respawning.keys():
+		if not is_instance_valid(a):
+			_respawning.erase(a)
+			continue
+		_respawning[a] -= dt
+		if _respawning[a] > 0.0:
+			continue
+		_respawning.erase(a)
+		var r := ring.radius_at(match_time)
+		if not BrawlRules.can_respawn(r):
+			continue # the storm closed while they were waiting
+		var at := respawn_spot(r)
+		revive_everywhere(a, at)
+		_protect.rpc(actors_root.get_path_to(a), BrawlRules.RESPAWN_PROTECT)
+
+
+## Host: a random open spot inside the storm.
+func respawn_spot(r: float) -> Vector3:
+	var inner := maxf(r - 3.0, 1.0)
+	for attempt in 30:
+		var ang := randf() * TAU
+		var d := sqrt(randf()) * inner
+		var p := Vector3(cos(ang) * d, 0.3, sin(ang) * d)
+		if _geometry_clear(p):
+			return p
+	return Vector3(0, 0.3, 0)
+
+
+func _geometry_clear(p: Vector3) -> bool:
+	var shape := CapsuleShape3D.new()
+	shape.radius = 0.8
+	shape.height = 2.0
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = shape
+	q.transform = Transform3D(Basis(), p + Vector3.UP * 1.3)
+	q.collision_mask = 1
+	return get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty()
+
+
+@rpc("authority", "call_local", "reliable")
+func _set_life(path: NodePath, on: bool) -> void:
+	var a := actors_root.get_node_or_null(path) as Actor
+	if a != null:
+		a.has_life = on
+		a._update_name_tag()
+
+
+@rpc("authority", "call_local", "reliable")
+func _protect(path: NodePath, seconds: float) -> void:
+	var a := actors_root.get_node_or_null(path) as Actor
+	if a != null:
+		a.protect(seconds)
