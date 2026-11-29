@@ -1,13 +1,16 @@
 extends ModeBase
-## Free-for-all: everyone (players + bots up to 8) in a shrinking ring. Last bean standing wins.
+## Free-for-all: everyone (players + bots up to 12) in a shrinking ring. Last bean standing wins.
 
-const FIGHTERS := 8
-const ARENA_RADIUS := 60.0
+const FIGHTERS := 12
+const ARENA_RADIUS := 90.0
 const STORM_SHADER := preload("res://fx/storm_wall.gdshader")
 const VIGNETTE_SHADER := preload("res://fx/storm_vignette.gdshader")
-const SPAWN_RADIUS := Vector2(36.0, 46.0)
+const SPAWN_RADIUS := Vector2(60.0, 75.0)
+const SPAWN_SPACING := 15.0 ## nobody starts within this of anyone else
+const SPAWN_JITTER := 0.12 ## radians either way around the slot
 
-var ring := RingSchedule.new()
+var ring := RingSchedule.new(RingSchedule.BRAWL_STAGES, ARENA_RADIUS)
+var spots: Array = [] ## pickup spots from BrawlMap.build
 var match_time := 0.0
 var clock_running := false
 var ring_wall: MeshInstance3D
@@ -23,32 +26,8 @@ var _spectating: Node3D
 
 
 func build_level() -> void:
-	var P := Toon.PALETTE
 	LevelKit.setup_environment(self)
-	var dirt := Color("d9a35f")
-	var ground := LevelKit.cylinder(self, ARENA_RADIUS + 4.0, 4.0, Vector3(0, -2, 0), dirt)
-	(ground.get_child(0) as MeshInstance3D).material_override = Toon.checker(dirt, 3.0)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 4242
-	var colors := [P.orange, P.teal, P.purple, P.pink, P.yellow, P.stone]
-	# Cover: chunky crates and walls.
-	for i in 34:
-		var a := rng.randf() * TAU
-		var r := rng.randf_range(10.0, ARENA_RADIUS - 4.0)
-		var size := Vector3(rng.randf_range(1.5, 4.5), rng.randf_range(1.0, 3.2), rng.randf_range(1.5, 4.5))
-		LevelKit.box(self, size, Vector3(cos(a) * r, size.y * 0.5, sin(a) * r), colors[i % colors.size()], Vector3(0, rng.randf() * 90.0, 0))
-	# Ramps up onto a few crates.
-	for i in 8:
-		var a := TAU * i / 8.0
-		var pos := Vector3(cos(a) * 28.0, 0.9, sin(a) * 28.0)
-		LevelKit.ramp(self, Vector3(3.0, 0.4, 6.0), pos, -17.0, rad_to_deg(-a) + 90.0, P.wood)
-	# Central tower: stacked platforms with stairs.
-	LevelKit.box(self, Vector3(8, 3, 8), Vector3(0, 1.5, 0), P.stone)
-	LevelKit.box(self, Vector3(5, 3, 5), Vector3(0, 4.5, 0), P.purple)
-	LevelKit.box(self, Vector3(2.5, 0.5, 2.5), Vector3(0, 6.25, 0), P.yellow)
-	for k in 6:
-		LevelKit.box(self, Vector3(3, 0.5, 1.4), Vector3(0, 0.25 + k * 0.5, 7.0 - k * 0.9), P.wood)
-	LevelKit.ramp(self, Vector3(2.4, 0.4, 5.0), Vector3(3.7, 4.2, 0), -20.0, 90.0, P.wood)
+	spots = BrawlMap.build(self)
 	# The storm: a glowing open cylinder scaled to the current radius, plus a bright band on the floor.
 	ring_wall = _ring_mesh(40.0)
 	var m := ShaderMaterial.new()
@@ -105,9 +84,10 @@ func spawn_point(i: int) -> Vector3:
 		_slots = BrawlRules.spawn_order(FIGHTERS, rng)
 	var slot := _slots[i % FIGHTERS]
 	var base := TAU * slot / FIGHTERS
-	var fallback := Vector3(cos(base) * 42.0, 0.3, sin(base) * 42.0)
+	var mid := (SPAWN_RADIUS.x + SPAWN_RADIUS.y) * 0.5
+	var fallback := Vector3(cos(base) * mid, 0.3, sin(base) * mid)
 	for attempt in 16:
-		var a := base + randf_range(-0.3, 0.3)
+		var a := base + randf_range(-SPAWN_JITTER, SPAWN_JITTER)
 		var r := randf_range(SPAWN_RADIUS.x, SPAWN_RADIUS.y)
 		var p := Vector3(cos(a) * r, 0.3, sin(a) * r)
 		if is_clear(p):
@@ -120,7 +100,7 @@ func spawn_point(i: int) -> Vector3:
 ## Room for a bean here: no level geometry and nobody else spawning within a few meters.
 func is_clear(p: Vector3) -> bool:
 	for q in _taken:
-		if Vector2(p.x - q.x, p.z - q.z).length() < 4.0:
+		if Vector2(p.x - q.x, p.z - q.z).length() < SPAWN_SPACING:
 			return false
 	if not is_inside_tree():
 		return true

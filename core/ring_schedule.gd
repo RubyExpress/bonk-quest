@@ -9,6 +9,13 @@ const DEFAULT_STAGES := [
 	{"hold": 15.0, "shrink": 12.0, "to": 8.0},
 	{"hold": 10.0, "shrink": 10.0, "to": 0.0},
 ]
+## The big Brawl arena (starts at 90 m): about 2.5 minutes from first shrink to closed.
+const BRAWL_STAGES := [
+	{"hold": 25.0, "shrink": 20.0, "to": 62.0},
+	{"hold": 20.0, "shrink": 18.0, "to": 38.0},
+	{"hold": 18.0, "shrink": 15.0, "to": 18.0},
+	{"hold": 12.0, "shrink": 12.0, "to": 0.0},
+]
 
 var start_radius := 60.0
 var stages: Array
