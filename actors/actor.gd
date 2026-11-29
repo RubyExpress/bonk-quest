@@ -29,6 +29,9 @@ var hurtbox: Hurtbox
 var stagger_left := 0.0
 var attack_scale := 1.0 ## reach multiplier (minions are small)
 var light_attack: StringName = &"light1"
+var heavy_attack: StringName = &"heavy"
+var weapon: StringName = &"baguette"
+var attack_reach := 0.0 ## extra hit distance the host allows (long weapons)
 var name_tag: Label3D
 ## Who deals damage on hits: set by mode/net. Callable(attacker: Actor, target: Node3D, attack_id: StringName)
 var hit_router: Callable
@@ -86,9 +89,28 @@ func _setup_sync() -> void:
 
 func set_look(c: Customization) -> void:
 	look = c
+	if light_attack == &"light1" or Attacks.base_id(light_attack) == &"light1":
+		set_weapon(c.weapon)
 	if rig != null:
 		rig.apply(c)
 		_update_name_tag()
+
+
+## Swap weapons: new attack variants and reach; the current swing finishes as it started.
+func set_weapon(id: StringName) -> void:
+	weapon = id if Weapons.STATS.has(id) else &"baguette"
+	var w := Weapons.get_stats(weapon)
+	if Attacks.base_id(light_attack) == &"light1":
+		light_attack = Attacks.variant(&"light1", weapon)
+	heavy_attack = Attacks.variant(&"heavy", weapon)
+	attack_scale = float(w.reach)
+	attack_reach = Weapons.extra_reach(weapon)
+	if hitbox != null:
+		hitbox.position = Vector3(0, 0.95, -1.05 * attack_scale)
+	if look != null:
+		look.weapon = weapon
+	if rig != null and rig.weapon != null:
+		rig.rebuild_weapon(weapon)
 
 
 func _update_name_tag() -> void:
@@ -220,7 +242,7 @@ func _simulate(dt: float) -> void:
 
 	var new_phase := runner.tick(dt, stats)
 	if new_phase == AttackRunner.Phase.ACTIVE and _last_phase != AttackRunner.Phase.ACTIVE:
-		var lunge: float = LUNGE.get(runner.current.id, 2.0)
+		var lunge: float = LUNGE.get(Attacks.base_id(runner.current.id), 2.0)
 		move_state.velocity += move_state.facing * lunge
 		Sfx.play(&"whoosh", global_position)
 	_last_phase = new_phase
@@ -240,7 +262,7 @@ func _handle_attacks(intent: ActorIntent) -> void:
 	if busy:
 		return
 	if intent.heavy and runner.phase == AttackRunner.Phase.IDLE:
-		runner.try_start(&"heavy", stats)
+		runner.try_start(heavy_attack, stats)
 	elif intent.light:
 		if runner.phase == AttackRunner.Phase.IDLE:
 			runner.try_start(_light_opener(), stats)

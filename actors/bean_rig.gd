@@ -101,6 +101,18 @@ func apply(c: Customization) -> void:
 		set_fade(f)
 
 
+## Replace just the held weapon's mesh (weapon swaps mid-match).
+func rebuild_weapon(id: StringName) -> void:
+	for ch in weapon.get_children():
+		weapon.remove_child(ch)
+		ch.queue_free()
+	_build_weapon(id)
+	if fade < 1.0:
+		var f := fade
+		fade = 1.0
+		set_fade(f)
+
+
 ## See-through amount for every part. Solid beans keep the cheaper opaque shader and outlines.
 func set_fade(a: float) -> void:
 	a = clampf(a, 0.0, 1.0)
