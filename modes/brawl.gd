@@ -146,6 +146,7 @@ func make_custom(data: Dictionary) -> Node:
 		var brain := BotBrain.new(int(data.seed))
 		brain.ring = ring
 		brain.time_fn = func(): return match_time
+		brain.pickups_fn = pickup_list
 		b.source = brain
 	return b
 
