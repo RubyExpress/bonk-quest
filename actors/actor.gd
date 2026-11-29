@@ -5,6 +5,7 @@ extends CharacterBody3D
 signal moved_event(e: StringName)
 signal died(actor: Actor)
 signal hit_landed(target: Node3D, attack_id: StringName)
+signal picked_up(kind: StringName, weapon: StringName)
 
 const TURN_SPEED := 14.0
 const LOCK_RANGE := 22.0
@@ -194,6 +195,27 @@ func _apply_speed(on: bool) -> void:
 	elif _base_tuning != null:
 		model.tuning = _base_tuning
 		_base_tuning = null
+
+
+## Host → everyone: this fighter collected a pickup. Applied on every copy so the owner
+## (who simulates movement) and everyone else agree. Calls claimed by anyone but the host are ignored.
+@rpc("any_peer", "call_local", "reliable")
+func apply_pickup(kind: StringName, weapon_id: StringName) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if sender != 0 and sender != 1:
+		return
+	match kind:
+		&"heal":
+			heal(PickupRules.HEAL_AMOUNT)
+		&"speed", &"bonk":
+			add_buff(kind, PickupRules.BUFF_TIME)
+		&"life":
+			has_life = true
+			if name_tag != null:
+				_update_name_tag()
+		&"weapon", &"mallet":
+			set_weapon(weapon_id)
+	picked_up.emit(kind, weapon_id)
 
 
 ## Damage multiplier this actor's hits carry (levels and Big Bonk).

@@ -11,6 +11,12 @@ const SPAWN_JITTER := 0.12 ## radians either way around the slot
 
 var ring := RingSchedule.new(RingSchedule.BRAWL_STAGES, ARENA_RADIUS)
 var spots: Array = [] ## pickup spots from BrawlMap.build
+var pickups := {} ## index -> Pickup. Spots use their spot index; dropped weapons use 1000+.
+var _restock_left := {} ## host: spot index -> seconds until it restocks
+var _drop_left := {} ## host: drop index -> seconds until it disappears
+var _drop_seq := 1000
+var _mallet_out := false
+var _rng := RandomNumberGenerator.new()
 var match_time := 0.0
 var clock_running := false
 var ring_wall: MeshInstance3D
@@ -28,6 +34,12 @@ var _spectating: Node3D
 func build_level() -> void:
 	LevelKit.setup_environment(self)
 	spots = BrawlMap.build(self)
+	for i in spots.size():
+		var p := Pickup.new()
+		p.index = i
+		p.position = spots[i].pos
+		add_child(p)
+		pickups[i] = p
 	# The storm: a glowing open cylinder scaled to the current radius, plus a bright band on the floor.
 	ring_wall = _ring_mesh(40.0)
 	var m := ShaderMaterial.new()
@@ -149,6 +161,10 @@ func on_match_start() -> void:
 		var look := Customization.random(rng)
 		look.display_name = names[i]
 		spawn({"kind": "bot", "name": "Bot%d" % i, "pos": spawn_point(humans + i), "look": look.to_dict(), "seed": rng.randi()})
+	_rng.randomize()
+	for i in spots.size():
+		if spots[i].cat != &"mallet":
+			restock(i)
 	_start_clock.rpc()
 
 
@@ -225,6 +241,8 @@ func _physics_process(dt: float) -> void:
 		for f in living_fighters():
 			if ring.is_outside(f.global_position, Vector3.ZERO, match_time) or f.global_position.y < -5.0:
 				Net.force_hit(f, &"ring" if f.global_position.y > -5.0 else &"fall")
+	_grab_pickups()
+	tick_pickups(dt)
 	_check -= dt
 	if _check <= 0.0:
 		_check = 0.25
@@ -247,3 +265,112 @@ func _finish(r: Dictionary) -> void:
 func _stop_clock() -> void:
 	clock_running = false
 	_over = true
+
+
+
+# --- pickups (host decides, everyone shows) -------------------------------------
+
+## Host: fill a spot. With no contents given, rolls them from the spot's category.
+func restock(i: int, kind := &"", weapon := &"") -> void:
+	if kind == &"":
+		var r := PickupRules.roll(spots[i].cat, _rng)
+		kind = r.kind
+		weapon = r.weapon
+	_restock_left.erase(i)
+	_set_pickup.rpc(i, kind, weapon, true, spots[i].pos)
+
+
+## Host: fighter a takes pickup i (already checked with PickupRules.can_take).
+func take(i: int, a: Actor) -> void:
+	var p: Pickup = pickups[i]
+	var old := a.weapon
+	_set_pickup.rpc(i, p.kind, p.weapon, false, p.position)
+	if i >= 1000:
+		_drop_left.erase(i)
+		_remove_pickup.rpc(i)
+	elif p.kind != &"mallet":
+		_restock_left[i] = PickupRules.respawn_time(p.kind)
+	a.apply_pickup.rpc(p.kind, p.weapon)
+	if (p.kind == &"weapon" or p.kind == &"mallet") and old != a.weapon:
+		_drop_seq += 1
+		var at := a.global_position
+		at.y = maxf(at.y - 0.1, 0.0) if a.is_on_floor() else at.y
+		_drop_left[_drop_seq] = PickupRules.DROP_LIFETIME
+		_set_pickup.rpc(_drop_seq, &"weapon" if old != &"mega_mallet" else &"mallet", old, true, at)
+		pickups[_drop_seq].blocked = a
+
+
+func _grab_pickups() -> void:
+	var fs := living_fighters()
+	fs.sort_custom(func(x, y): return String(x.name) < String(y.name))
+	for p: Pickup in pickups.values():
+		if not p.available:
+			continue
+		for f: Actor in fs:
+			var d := f.global_position - p.global_position
+			var flat := Vector2(d.x, d.z).length()
+			if p.blocked == f:
+				if flat > 2.5:
+					p.blocked = null
+				continue
+			if flat > PickupRules.TAKE_RADIUS or d.y < -0.6 or d.y > 1.8:
+				continue
+			if PickupRules.can_take(p.kind, f, p.weapon):
+				take(p.index, f)
+				break
+
+
+## Host: count down restocks and drop lifetimes; bring the Mega Mallet out once.
+func tick_pickups(dt: float) -> void:
+	var r := ring.radius_at(match_time)
+	for i in _restock_left.keys():
+		_restock_left[i] -= dt
+		if _restock_left[i] <= 0.0:
+			var pos: Vector3 = spots[i].pos
+			if Vector2(pos.x, pos.z).length() < r - 2.0:
+				restock(i)
+			else:
+				_restock_left.erase(i) # the storm has it now
+	for i in _drop_left.keys():
+		_drop_left[i] -= dt
+		if _drop_left[i] <= 0.0:
+			_drop_left.erase(i)
+			_remove_pickup.rpc(i)
+	if not _mallet_out and match_time >= PickupRules.MALLET_DELAY:
+		_mallet_out = true
+		for i in spots.size():
+			if spots[i].cat == &"mallet" and Vector2(spots[i].pos.x, spots[i].pos.z).length() < r - 2.0:
+				restock(i)
+				banner.rpc("THE MEGA MALLET HAS APPEARED", 2.5)
+
+
+@rpc("authority", "call_local", "reliable")
+func _set_pickup(i: int, kind: StringName, weapon: StringName, on: bool, at: Vector3) -> void:
+	var p: Pickup = pickups.get(i)
+	if p == null:
+		p = Pickup.new()
+		p.index = i
+		p.position = at
+		add_child(p)
+		pickups[i] = p
+	p.set_contents(kind, weapon)
+	p.set_available(on)
+
+
+@rpc("authority", "call_local", "reliable")
+func _remove_pickup(i: int) -> void:
+	var p: Pickup = pickups.get(i)
+	if p != null:
+		pickups.erase(i)
+		p.queue_free()
+
+
+## For bot brains: everything on the map they might walk to.
+func pickup_list() -> Array:
+	var out := []
+	for p: Pickup in pickups.values():
+		out.append({
+			"index": p.index, "pos": p.global_position, "kind": p.kind, "weapon": p.weapon,
+			"available": p.available, "path": spots[p.index].path if p.index < spots.size() else [],
+		})
+	return out
