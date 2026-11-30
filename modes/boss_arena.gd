@@ -1,5 +1,7 @@
+class_name BossArena
 extends ModeBase
-## Co-op: cross the bridge, beat the goblins, wake Lord Quackington, bonk him.
+## Co-op: walk the road (bridge, hop gardens, goblin fort, gauntlet) between Bean Bonfires,
+## then wake Lord Quackington and bonk him.
 
 const ENTRY_Z := 19.0
 const KILL_Y := -5.0
@@ -9,6 +11,9 @@ var boss: Boss
 var _wiping := false
 var _won := false
 var _check := 0.0
+var course := {} ## from BossCourse.build
+var course_time := 0.0 ## shared clock for hazards; every peer counts from the host's start signal
+var clock_running := false
 
 
 func build_level() -> void:
@@ -16,13 +21,13 @@ func build_level() -> void:
 	LevelKit.setup_environment(self)
 	var water := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(400, 400)
+	pm.size = Vector2(600, 600)
 	water.mesh = pm
 	var wm := Toon.material(Color("3fb7e8"))
 	wm.set_shader_parameter("checker_scale", 6.0)
 	wm.set_shader_parameter("checker_dark", 0.93)
 	water.material_override = wm
-	water.position.y = -3.0
+	water.position = Vector3(0, -3.0, 110.0)
 	add_child(water)
 	# Main island and its sandy rim.
 	var sand := MeshInstance3D.new()
@@ -39,12 +44,11 @@ func build_level() -> void:
 		var a := TAU * k / 4.0 + PI * 0.25
 		var pos := Vector3(cos(a) * 9.0, 0.5, sin(a) * 9.0)
 		LevelKit.ramp(self, Vector3(3.0, 0.4, 5.0), pos, -14.0, rad_to_deg(-a) + 90.0, P.wood)
-	# Bridge and spawn platform.
+	# Short bridge from the last campfire's pad onto the island.
 	LevelKit.box(self, Vector3(4.5, 1.0, 13.0), Vector3(0, -0.5, 25.5), P.wood)
 	for sx in [-1.0, 1.0]:
 		LevelKit.box(self, Vector3(0.3, 0.8, 13.0), Vector3(2.4 * sx, 0.4, 25.5), P.wood.darkened(0.2))
-	var plat := LevelKit.cylinder(self, 6.5, 4.0, Vector3(0, -2, 36.5), P.stone)
-	(plat.get_child(0) as MeshInstance3D).material_override = Toon.checker(P.stone, 1.5)
+	course = BossCourse.build(self)
 	# Fog wall at the island entrance (no collision; it's a doorway).
 	var fog := MeshInstance3D.new()
 	var fb := BoxMesh.new()
@@ -61,7 +65,13 @@ func build_level() -> void:
 
 
 func spawn_point(i: int) -> Vector3:
-	return Vector3((i % 4) * 1.6 - 2.4, 0.2, 37.5 + int(i / 4) * 1.6)
+	return campfire_spot(0, i)
+
+
+## A spot near campfire c for player i (spread out so beans don't stack).
+func campfire_spot(c: int, i: int) -> Vector3:
+	var f: Vector3 = course.campfires[c] if not course.is_empty() else Vector3(0, 0, 37.5)
+	return f + Vector3((i % 4) * 1.6 - 2.4, 0.2, -2.0 - int(i / 4) * 1.6)
 
 
 func make_custom(data: Dictionary) -> Node:
@@ -76,6 +86,7 @@ func make_custom(data: Dictionary) -> Node:
 
 
 func on_match_start() -> void:
+	_start_clock.rpc()
 	spawn({"kind": "boss", "pos": Vector3(0, 0.1, 0), "n": players().size()})
 	boss.defeated.connect(_on_boss_defeated)
 	boss.enraged.connect(func(): banner.rpc("HE'S MAD NOW", 2.5))
@@ -86,8 +97,20 @@ func _spawn_minions() -> void:
 	for n in get_tree().get_nodes_in_group(&"npcs"):
 		if is_ancestor_of(n):
 			n.queue_free()
-	for p in [Vector3(-1.8, 0.2, 29.5), Vector3(1.8, 0.2, 29.5), Vector3(-1.0, 0.2, 24.0), Vector3(1.0, 0.2, 22.0)]:
-		spawn_minion(p)
+	for step in course.steps:
+		for e in step.enemies:
+			spawn_minion(e.pos)
+
+
+@rpc("authority", "call_local", "reliable")
+func _start_clock() -> void:
+	course_time = 0.0
+	clock_running = true
+
+
+func _process(dt: float) -> void:
+	if clock_running:
+		course_time += dt
 
 
 @rpc("authority", "call_local", "reliable")

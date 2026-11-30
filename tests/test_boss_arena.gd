@@ -15,7 +15,7 @@ func test_arena_spawns_player_boss_minions() -> void:
 	var a = await _arena()
 	assert_eq(a.players().size(), 1)
 	assert_true(a.boss != null)
-	assert_eq(tree.get_nodes_in_group(&"npcs").size(), 4, "4 minions at start")
+	assert_eq(tree.get_nodes_in_group(&"npcs").size(), 14, "4 bridge goblins + 10 in the fort")
 	Net.leave()
 
 
