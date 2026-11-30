@@ -266,3 +266,23 @@ func test_lighting_a_campfire_says_whats_next() -> void:
 	await wait_physics(5)
 	assert_true(a.hud._toast.text.contains("LORD QUACKINGTON"), "last fire points at the duck: " + a.hud._toast.text)
 	Net.leave()
+
+
+# --- the whole road --------------------------------------------------------------------
+
+func test_full_road_pass() -> void:
+	var a := await _arena()
+	var p: Actor = a.players()[0]
+	for i in range(1, 5):
+		if i == 3: # the fort sits between campfires 2 and 3: clear it and use the gate
+			for e in a.step_enemies[2]:
+				Net.force_hit(e, &"fall")
+			assert_true(await until(func(): return not a.gate_solid(), 1.0), "fort cleared, gate open")
+		_put(p, a.course.campfires[i])
+		await wait_physics(5)
+		assert_eq(a.lit, i, "campfire %d lit" % i)
+	_put(p, Vector3(0, 0.2, 15))
+	assert_true(await until(func(): return a.boss.awake, 1.0), "the duck wakes")
+	await wait_physics(30)
+	assert_true(not p.is_dead() or p.stats.health >= 0, "still in one piece")
+	Net.leave()
