@@ -336,6 +336,18 @@ func resolve_hit(attacker: Node3D, target: Node3D, attack_id: StringName) -> boo
 	return true
 
 
+## Host-only: a hazard or projectile hits a target, pushing it away from from_pos.
+## Dodge iframes and post-respawn protection beat it, like they beat attacks.
+func force_hit_from(target: Node3D, attack_id: StringName, from_pos: Vector3) -> void:
+	if not is_host() or target == null:
+		return
+	if "move_state" in target and target.move_state.is_invulnerable():
+		return
+	if "protect_left" in target and target.protect_left > 0.0:
+		return
+	_apply_hit.rpc(_rel(target), attack_id, from_pos, 1.0, NodePath(), 1.0)
+
+
 ## Host: environment damage (falling, ring) with no attacker and no range check.
 func force_hit(target: Node3D, attack_id: StringName) -> void:
 	if is_host() and target != null and not (target.has_method("is_dead") and target.is_dead()):

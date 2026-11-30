@@ -54,6 +54,8 @@ static func _build_base() -> void:
 	_add(AttackDef.make(&"boss_duckling", 15, 0.0, 0, 0, 0, 5.0, 0.05))
 	_add(AttackDef.make(&"fall", 9999, 0.0, 0, 0, 0, 0.0, 0.0))
 	_add(AttackDef.make(&"ring", 8, 0.0, 0, 0, 0, 0.0, 0.0))
+	_add(AttackDef.make(&"hammer", 10, 0.0, 0, 0, 0, 15.0, 0.08))
+	_add(AttackDef.make(&"arrow", 12, 0.0, 0, 0, 0, 5.0, 0.05))
 
 
 static func _add(d: AttackDef) -> void:

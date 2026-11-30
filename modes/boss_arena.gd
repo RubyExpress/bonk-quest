@@ -22,6 +22,12 @@ var respawn_delay := 4.0
 var step_enemies := {} ## host: step index -> Array of enemy Actors
 var last_reset_step := -1
 var _respawn_left := {} ## host: player -> seconds until their solo respawn
+var _hammer_hit := {} ## host: [player, hammer index] -> course time of last hit
+var _tile_state := {} ## tile index -> {"phase": &"shake"|&"down", "left": seconds}
+const TILE_SHAKE := 0.7
+const TILE_DOWN := 4.0
+const HAMMER_HIT_RADIUS := 1.3
+const HAMMER_REHIT := 0.8
 
 
 func build_level() -> void:
@@ -143,6 +149,8 @@ func reset_step(k: int) -> void:
 		if is_instance_valid(e):
 			e.queue_free()
 	_spawn_step(k)
+	if k == 3:
+		_restore_tiles.rpc()
 
 
 @rpc("authority", "call_local", "reliable")
@@ -171,8 +179,12 @@ func _boss_intro(show: bool) -> void:
 
 
 func _physics_process(dt: float) -> void:
+	_pose_hazards()
+	_tick_tiles(dt)
 	if not started or not multiplayer.is_server() or boss == null:
 		return
+	_check_hammers()
+	_check_tiles()
 	for p in living_players():
 		if p.global_position.y < KILL_Y:
 			Net.force_hit(p, &"fall")
@@ -277,3 +289,106 @@ func _tick_respawns(dt: float) -> void:
 		if _respawn_left[a] <= 0.0:
 			_respawn_left.erase(a)
 			revive_everywhere(a, campfire_spot(lit, maxi(ps.find(a), 0)))
+
+
+
+# --- hazards ---------------------------------------------------------------------------
+
+## Every peer: platforms and hammers follow the shared course clock.
+func _pose_hazards() -> void:
+	if course.is_empty():
+		return
+	for pl in course.platforms:
+		pl.node.global_position = Hazards.platform_pos(pl.a, pl.b, pl.period, course_time)
+	for h in course.hammers:
+		h.node.global_basis = Hazards.hammer_basis(h, course_time)
+
+
+func _check_hammers() -> void:
+	for i in course.hammers.size():
+		var h: Dictionary = course.hammers[i]
+		var head := Hazards.hammer_head(h, course_time)
+		var ahead := Hazards.hammer_head(h, course_time + 0.02)
+		var swing := ahead - head
+		swing.y = 0.0
+		for p in living_players():
+			var key := [p, i]
+			if course_time - float(_hammer_hit.get(key, -99.0)) < HAMMER_REHIT:
+				continue
+			if (p.global_position + Vector3.UP).distance_to(head) > HAMMER_HIT_RADIUS:
+				continue
+			_hammer_hit[key] = course_time
+			# Push along the swing: the hit "comes from" behind the head's direction of travel.
+			var from := p.global_position - (swing.normalized() if swing.length() > 0.001 else Vector3.RIGHT)
+			Net.force_hit_from(p, &"hammer", from)
+
+
+## Host: someone standing on an intact tile starts it crumbling.
+func _check_tiles() -> void:
+	for i in course.tiles.size():
+		if _tile_state.has(i):
+			continue
+		var t: StaticBody3D = course.tiles[i]
+		var top := t.global_position.y + 0.25
+		for p in living_players():
+			var d := p.global_position - t.global_position
+			if absf(d.x) < 1.35 and absf(d.z) < 1.1 and p.global_position.y > top - 0.3 and p.global_position.y < top + 0.7:
+				_crumble.rpc(i)
+				break
+
+
+@rpc("authority", "call_local", "reliable")
+func _crumble(i: int) -> void:
+	if not _tile_state.has(i):
+		_tile_state[i] = {"phase": &"shake", "left": TILE_SHAKE}
+
+
+@rpc("authority", "call_local", "reliable")
+func _restore_tiles() -> void:
+	for i in _tile_state.keys():
+		_set_tile(i, true)
+	_tile_state.clear()
+
+
+func _tick_tiles(dt: float) -> void:
+	for i in _tile_state.keys():
+		var st: Dictionary = _tile_state[i]
+		st.left -= dt
+		var t: StaticBody3D = course.tiles[i]
+		var mesh := _tile_mesh(t)
+		if st.phase == &"shake":
+			if mesh != null:
+				mesh.position = Vector3(randf_range(-0.05, 0.05), 0, randf_range(-0.05, 0.05))
+			if st.left <= 0.0:
+				st.phase = &"down"
+				st.left = TILE_DOWN
+				_set_tile(i, false)
+		elif st.left <= 0.0:
+			_set_tile(i, true)
+			_tile_state.erase(i)
+
+
+func _set_tile(i: int, solid: bool) -> void:
+	var t: StaticBody3D = course.tiles[i]
+	for ch in t.get_children():
+		if ch is CollisionShape3D:
+			ch.set_deferred("disabled", not solid)
+	var mesh := _tile_mesh(t)
+	if mesh != null:
+		mesh.visible = solid
+		mesh.position = Vector3.ZERO
+
+
+func _tile_mesh(t: StaticBody3D) -> MeshInstance3D:
+	for ch in t.get_children():
+		if ch is MeshInstance3D:
+			return ch
+	return null
+
+
+## For tests and debugging: is tile i walkable right now?
+func tile_solid(i: int) -> bool:
+	for ch in course.tiles[i].get_children():
+		if ch is CollisionShape3D:
+			return not ch.disabled
+	return false
