@@ -4,6 +4,7 @@ extends Node3D
 ## once all peers have loaded, attaches the camera to this machine's actor.
 
 signal local_actor_spawned(a: Actor)
+signal actor_revived(a: Actor)
 
 const ACTOR := preload("res://actors/actor.tscn")
 
@@ -174,7 +175,7 @@ func _shrink_minion(m: Actor) -> void:
 
 
 func _on_npc_died(a: Actor) -> void:
-	award_xp.rpc(20)
+	award_xp.rpc(int(a.get_meta("xp", 20)))
 	await get_tree().create_timer(2.5).timeout
 	if is_instance_valid(a):
 		a.queue_free()
@@ -218,3 +219,4 @@ func _revive(path: NodePath, at: Vector3) -> void:
 	var a := actors_root.get_node_or_null(path) as Actor
 	if a != null:
 		a.revive(at)
+		actor_revived.emit(a)

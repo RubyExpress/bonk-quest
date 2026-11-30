@@ -6,6 +6,8 @@ extends ModeBase
 const ENTRY_Z := 19.0
 const KILL_Y := -5.0
 const BOSS_TITLE := "LORD QUACKINGTON"
+const LIGHT_RADIUS := 3.0
+const ENEMY_XP := {&"goblin": 20, &"archer": 30, &"shield": 35}
 
 var boss: Boss
 var _wiping := false
@@ -14,6 +16,12 @@ var _check := 0.0
 var course := {} ## from BossCourse.build
 var course_time := 0.0 ## shared clock for hazards; every peer counts from the host's start signal
 var clock_running := false
+var campfire_nodes: Array[Campfire] = []
+var lit := 0 ## newest lit campfire (the team's respawn point)
+var respawn_delay := 4.0
+var step_enemies := {} ## host: step index -> Array of enemy Actors
+var last_reset_step := -1
+var _respawn_left := {} ## host: player -> seconds until their solo respawn
 
 
 func build_level() -> void:
@@ -49,6 +57,13 @@ func build_level() -> void:
 	for sx in [-1.0, 1.0]:
 		LevelKit.box(self, Vector3(0.3, 0.8, 13.0), Vector3(2.4 * sx, 0.4, 25.5), P.wood.darkened(0.2))
 	course = BossCourse.build(self)
+	for i in course.campfires.size():
+		var f := Campfire.new()
+		f.index = i
+		f.lit = i == 0
+		f.position = course.campfires[i]
+		add_child(f)
+		campfire_nodes.append(f)
 	# Fog wall at the island entrance (no collision; it's a doorway).
 	var fog := MeshInstance3D.new()
 	var fb := BoxMesh.new()
@@ -74,6 +89,17 @@ func campfire_spot(c: int, i: int) -> Vector3:
 	return f + Vector3((i % 4) * 1.6 - 2.4, 0.2, -2.0 - int(i / 4) * 1.6)
 
 
+func _make_player(data: Dictionary) -> Actor:
+	var a := super._make_player(data)
+	track_player(a)
+	return a
+
+
+## Host listens for this player's deaths (solo respawns). Tests use it for a stand-in partner.
+func track_player(a: Actor) -> void:
+	a.died.connect(_on_player_died)
+
+
 func make_custom(data: Dictionary) -> Node:
 	if data.get("kind") == "boss":
 		var b := Boss.new()
@@ -94,12 +120,29 @@ func on_match_start() -> void:
 
 
 func _spawn_minions() -> void:
-	for n in get_tree().get_nodes_in_group(&"npcs"):
-		if is_ancestor_of(n):
-			n.queue_free()
-	for step in course.steps:
-		for e in step.enemies:
-			spawn_minion(e.pos)
+	for k in course.steps.size():
+		_spawn_step(k)
+
+
+## Host: every enemy of step k, fresh.
+func _spawn_step(k: int) -> void:
+	var list: Array = []
+	for e in course.steps[k].enemies:
+		_npc_seq += 1
+		var m := spawn({"kind": "minion", "name": "Minion%d" % _npc_seq, "pos": e.pos, "seed": _npc_seq * 7919, "enemy": String(e.kind)})
+		list.append(m)
+	step_enemies[k] = list
+
+
+## Host: put step k back the way it started (enemies, and later its hazards and gate).
+func reset_step(k: int) -> void:
+	last_reset_step = k
+	if k < 0 or k >= course.steps.size():
+		return
+	for e in step_enemies.get(k, []):
+		if is_instance_valid(e):
+			e.queue_free()
+	_spawn_step(k)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -133,6 +176,8 @@ func _physics_process(dt: float) -> void:
 	for p in living_players():
 		if p.global_position.y < KILL_Y:
 			Net.force_hit(p, &"fall")
+	_check_campfires()
+	_tick_respawns(dt)
 	if not boss.awake and not boss.is_dead():
 		for p in living_players():
 			if p.global_position.z < ENTRY_Z:
@@ -149,16 +194,18 @@ func _physics_process(dt: float) -> void:
 
 func _wipe() -> void:
 	_wiping = true
+	_respawn_left.clear() # everyone comes back together
 	banner.rpc("YOU DIED", 2.6)
 	await get_tree().create_timer(2.8).timeout
 	if not is_inside_tree():
 		return
 	var ps := players()
 	for i in ps.size():
-		revive_everywhere(ps[i], spawn_point(i))
+		revive_everywhere(ps[i], campfire_spot(lit, i))
 	boss.reset()
 	_boss_intro.rpc(false)
-	_spawn_minions()
+	if lit < course.steps.size():
+		reset_step(lit)
 	_wiping = false
 
 
@@ -169,3 +216,64 @@ func _on_boss_defeated() -> void:
 	await get_tree().create_timer(7.0).timeout
 	if is_inside_tree():
 		Net.end_match()
+
+
+
+func _make_minion(data: Dictionary) -> Actor:
+	var m := super._make_minion(data)
+	var kind := StringName(data.get("enemy", "goblin"))
+	m.set_meta("enemy", kind)
+	m.set_meta("xp", ENEMY_XP.get(kind, 20))
+	return m
+
+
+# --- campfires and respawns (host) ---------------------------------------------------
+
+func _check_campfires() -> void:
+	for p in living_players():
+		for i in range(course.campfires.size() - 1, lit, -1):
+			var f: Vector3 = course.campfires[i]
+			var d := p.global_position - f
+			var touched := Vector2(d.x, d.z).length() < LIGHT_RADIUS and absf(d.y) < 2.5
+			var passed := d.z < -1.0 and p.global_position.z > _next_fire_z(i) and absf(d.y) < 4.0
+			if touched or passed:
+				_light.rpc(i)
+				return
+
+
+## The z of the campfire after i (or the island), so "walked past i" means between i and the next one.
+func _next_fire_z(i: int) -> float:
+	return course.campfires[i + 1].z if i + 1 < course.campfires.size() else ENTRY_Z
+
+
+@rpc("authority", "call_local", "reliable")
+func _light(i: int) -> void:
+	if i <= lit:
+		return
+	lit = i
+	for f in campfire_nodes:
+		f.set_lit(f.index <= i)
+	for p in players():
+		if not p.is_dead():
+			p.stats.heal_full()
+	if hud != null:
+		hud.show_banner("BONFIRE LIT", 2.0)
+
+
+func _on_player_died(a: Actor) -> void:
+	if not multiplayer.is_server() or _wiping or _won:
+		return
+	if not living_players().is_empty():
+		_respawn_left[a] = respawn_delay
+
+
+func _tick_respawns(dt: float) -> void:
+	var ps := players()
+	for a in _respawn_left.keys():
+		if not is_instance_valid(a):
+			_respawn_left.erase(a)
+			continue
+		_respawn_left[a] -= dt
+		if _respawn_left[a] <= 0.0:
+			_respawn_left.erase(a)
+			revive_everywhere(a, campfire_spot(lit, maxi(ps.find(a), 0)))
