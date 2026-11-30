@@ -300,6 +300,8 @@ func _light(i: int) -> void:
 			p.stats.heal_full()
 	if hud != null:
 		hud.show_banner("BONFIRE LIT", 2.0)
+		var next: String = course.steps[i].name if i < course.steps.size() else BOSS_TITLE
+		hud.toast("Saved. Next: " + next, 3.0)
 
 
 func _on_player_died(a: Actor) -> void:

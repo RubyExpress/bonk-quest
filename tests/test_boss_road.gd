@@ -244,3 +244,25 @@ func test_enemies_give_xp_by_kind() -> void:
 			kinds[e.get_meta("enemy")] = e.get_meta("xp")
 	assert_eq(kinds, {&"goblin": 20, &"archer": 30, &"shield": 35})
 	Net.leave()
+
+
+# --- signs and messages ----------------------------------------------------------------
+
+func test_signs_exist() -> void:
+	var c := await _course()
+	var texts: Array = c.signs.map(func(l): return l.text)
+	assert_true(texts.any(func(t): return t.contains("AIR DASH")), "air dash sign")
+	for n in BossCourse.STEP_NAMES:
+		assert_true(n in texts, "sign for " + n)
+
+
+func test_lighting_a_campfire_says_whats_next() -> void:
+	var a := await _arena()
+	var p: Actor = a.players()[0]
+	_put(p, a.course.campfires[1])
+	await wait_physics(5)
+	assert_true(a.hud._toast.text.contains("HOP GARDENS"), "toast: " + a.hud._toast.text)
+	_put(p, a.course.campfires[4])
+	await wait_physics(5)
+	assert_true(a.hud._toast.text.contains("LORD QUACKINGTON"), "last fire points at the duck: " + a.hud._toast.text)
+	Net.leave()
