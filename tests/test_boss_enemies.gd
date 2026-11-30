@@ -114,3 +114,70 @@ func test_fort_wipe_refills_and_relocks() -> void:
 	var alive_bridge: Array = a.step_enemies[0].filter(func(e): return is_instance_valid(e) and not e.is_dead())
 	assert_eq(alive_bridge.size(), 3, "bridge behind you not refilled")
 	Net.leave()
+
+
+# --- archers ---------------------------------------------------------------------------
+
+func _archer_duel(a: Node, archer_at: Vector3, player_at: Vector3) -> Array:
+	var ar: Actor = _of_kind(a, &"archer")[0]
+	var p: Actor = a.players()[0]
+	_put(ar, archer_at)
+	_put(p, player_at)
+	ar.source = ar.get_meta("brain")
+	await wait_physics(2)
+	return [ar, p]
+
+
+func test_archer_is_built_as_archer() -> void:
+	var a := await _arena()
+	var ar: Actor = _of_kind(a, &"archer")[0]
+	assert_eq(ar.stats.max_health, 25)
+	assert_true(ar.get_meta("brain") is ArcherBrain)
+	Net.leave()
+
+
+func test_archer_shoots_player_in_range() -> void:
+	var a := await _arena()
+	var d := await _archer_duel(a, Vector3(0, 0.2, 104), Vector3(0, 0.2, 116))
+	var p: Actor = d[1]
+	assert_true(await until(func(): return p.stats.health < p.stats.max_health, 3.5), "hit by an arrow")
+	assert_eq(p.stats.max_health - p.stats.health, 12)
+	Net.leave()
+
+
+func test_archer_backs_off_when_close() -> void:
+	var a := await _arena()
+	var d := await _archer_duel(a, Vector3(0, 0.2, 110), Vector3(0, 0.2, 115))
+	var ar: Actor = d[0]
+	var p: Actor = d[1]
+	var start := ar.global_position.distance_to(p.global_position)
+	await wait_physics(60)
+	assert_true(ar.global_position.distance_to(p.global_position) > start + 0.5, "kept its distance")
+	Net.leave()
+
+
+func test_roll_through_arrow() -> void:
+	var a := await _arena()
+	var d := await _archer_duel(a, Vector3(0, 0.2, 104), Vector3(0, 0.2, 116))
+	var p: Actor = d[1]
+	var rolled := [0]
+	for i in 210: # 3.5 s
+		await wait_physics(1)
+		for arrow in a.arrows.values():
+			if is_instance_valid(arrow) and arrow.global_position.distance_to(p.global_position + Vector3.UP) < 2.0:
+				if p.move_state.invuln_left <= 0.0:
+					rolled[0] += 1
+				p.move_state.invuln_left = 0.3
+	assert_true(rolled[0] >= 1, "an arrow came")
+	assert_eq(p.stats.health, p.stats.max_health, "rolling through it is safe")
+	Net.leave()
+
+
+func test_archer_stays_on_walkway() -> void:
+	var a := await _arena()
+	var spot: Vector3 = a.course.steps[2].enemies.filter(func(e): return e.kind == &"archer")[0].pos
+	var d := await _archer_duel(a, spot, Vector3(spot.x * 0.6, 0.2, spot.z))
+	var ar: Actor = d[0]
+	await wait_physics(180)
+	assert_true(ar.global_position.y > 2.5, "still up on the walkway (y %.1f)" % ar.global_position.y)
+	Net.leave()

@@ -23,6 +23,9 @@ var step_enemies := {} ## host: step index -> Array of enemy Actors
 var last_reset_step := -1
 var _respawn_left := {} ## host: player -> seconds until their solo respawn
 var _hammer_hit := {} ## host: [player, hammer index] -> course time of last hit
+var arrows := {} ## id -> Arrow (every peer)
+var _arrow_seq := 0
+const ARROW_HIT_RADIUS := 0.7
 var _gate_open := false
 var _tile_state := {} ## tile index -> {"phase": &"shake"|&"down", "left": seconds}
 const TILE_SHAKE := 0.7
@@ -188,6 +191,7 @@ func _physics_process(dt: float) -> void:
 		return
 	_check_hammers()
 	_check_tiles()
+	_check_arrows()
 	if not _gate_open and step_cleared(2):
 		_set_gate.rpc(true)
 	for p in living_players():
@@ -241,6 +245,16 @@ func _make_minion(data: Dictionary) -> Actor:
 	var kind := StringName(data.get("enemy", "goblin"))
 	m.set_meta("enemy", kind)
 	m.set_meta("xp", ENEMY_XP.get(kind, 20))
+	if kind == &"archer":
+		m.stats.max_health = 25
+		m.stats.health = 25
+		m.look.body_color = Color("a6c94a")
+		m.look.display_name = "Archer Goblin"
+		if multiplayer.is_server():
+			var brain := ArcherBrain.new(int(data.get("seed", 1)))
+			brain.shoot_fn = _shoot_arrow
+			brain.draw_fn = func(x): _archer_draw.rpc(actors_root.get_path_to(x))
+			m.source = brain
 	if kind == &"shield":
 		m.shield = true
 		m.stats.max_health = 60
@@ -250,6 +264,8 @@ func _make_minion(data: Dictionary) -> Actor:
 		m.look.body_color = Color("4f9a3a")
 		m.look.display_name = "Shield Goblin"
 		m.ready.connect(func(): m.rig.add_shield())
+	if m.source != null:
+		m.set_meta("brain", m.source)
 	return m
 
 
@@ -438,3 +454,82 @@ func gate_solid() -> bool:
 		if ch is CollisionShape3D:
 			return not ch.disabled
 	return false
+
+
+
+# --- archers and arrows ----------------------------------------------------------------
+
+## Host: an archer lets go.
+func _shoot_arrow(from: Vector3, dir: Vector3) -> void:
+	_arrow_seq += 1
+	_shoot.rpc(_arrow_seq, from, dir)
+
+
+@rpc("authority", "call_local", "reliable")
+func _shoot(id: int, from: Vector3, dir: Vector3) -> void:
+	var a := Arrow.new()
+	a.id = id
+	a.dir = dir
+	a.position = from
+	add_child(a)
+	arrows[id] = a
+	Sfx.play(&"whoosh", from)
+
+
+@rpc("authority", "call_local", "reliable")
+func _arrow_gone(id: int) -> void:
+	var a: Arrow = arrows.get(id)
+	arrows.erase(id)
+	if is_instance_valid(a):
+		a.queue_free()
+
+
+## Host: arrows hit players (unless they're rolling) or the level, or run out of range.
+func _check_arrows() -> void:
+	var space := get_world_3d().direct_space_state
+	for id in arrows.keys():
+		var a: Arrow = arrows[id]
+		if not is_instance_valid(a):
+			arrows.erase(id)
+			continue
+		if a.traveled > Arrow.MAX_RANGE:
+			_arrow_gone.rpc(id)
+			continue
+		var hit_player := false
+		for p in living_players():
+			if (p.global_position + Vector3.UP).distance_to(a.global_position) < ARROW_HIT_RADIUS:
+				if p.move_state.is_invulnerable():
+					continue # rolled through it; it keeps flying
+				Net.force_hit_from(p, &"arrow", a.global_position - a.dir)
+				hit_player = true
+				break
+		if hit_player:
+			_arrow_gone.rpc(id)
+			continue
+		var q := PhysicsRayQueryParameters3D.create(a.last_pos, a.global_position)
+		q.collision_mask = 1
+		if a.traveled > 0.5 and not space.intersect_ray(q).is_empty():
+			_arrow_gone.rpc(id)
+
+
+## Every peer: the archer's wind-up, a glowing orange ball growing at its hands.
+@rpc("authority", "call_local", "reliable")
+func _archer_draw(path: NodePath) -> void:
+	var x := actors_root.get_node_or_null(path) as Actor
+	if x == null:
+		return
+	var ball := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.25
+	sm.height = 0.5
+	ball.mesh = sm
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color("ff9a1f")
+	ball.material_override = m
+	ball.position = Vector3(0, 1.25, -0.55)
+	ball.scale = Vector3.ONE * 0.2
+	x.visual.add_child(ball)
+	var tw := ball.create_tween()
+	tw.tween_property(ball, "scale", Vector3.ONE * 1.2, ArcherBrain.DRAW_TIME)
+	tw.tween_callback(ball.queue_free)
