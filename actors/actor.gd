@@ -38,6 +38,8 @@ var attack_reach := 0.0 ## extra hit distance the host allows (long weapons)
 var buffs := {} ## &"speed" / &"bonk" -> seconds left (kept in step on every peer by the mode's RPCs)
 var protect_left := 0.0 ## after a respawn: can't be hurt, blinks
 var has_life := false ## Brawl extra life
+var shield := false ## shield goblin: blocks light hits from the front
+var guard_break_left := 0.0 ## after a heavy to the shield: seconds the guard stays down
 var _base_tuning: MovementTuning
 var name_tag: Label3D
 ## Who deals damage on hits: set by mode/net. Callable(attacker: Actor, target: Node3D, attack_id: StringName)
@@ -167,6 +169,18 @@ func add_buff(kind: StringName, seconds: float) -> void:
 		_apply_speed(true)
 
 
+## The shield took a hit it blocks: flash it.
+func on_blocked() -> void:
+	if rig != null:
+		rig.flash_shield()
+
+
+func on_guard_broken(seconds: float) -> void:
+	guard_break_left = seconds
+	if rig != null:
+		rig.set_shield_down(true)
+
+
 func protect(seconds: float) -> void:
 	protect_left = seconds
 
@@ -178,6 +192,10 @@ func tick_buffs(dt: float) -> void:
 			buffs.erase(k)
 			if k == &"speed":
 				_apply_speed(false)
+	if guard_break_left > 0.0:
+		guard_break_left -= dt
+		if guard_break_left <= 0.0 and rig != null:
+			rig.set_shield_down(false)
 	if protect_left > 0.0:
 		protect_left -= dt
 		if rig != null:

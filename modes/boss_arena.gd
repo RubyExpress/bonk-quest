@@ -23,6 +23,7 @@ var step_enemies := {} ## host: step index -> Array of enemy Actors
 var last_reset_step := -1
 var _respawn_left := {} ## host: player -> seconds until their solo respawn
 var _hammer_hit := {} ## host: [player, hammer index] -> course time of last hit
+var _gate_open := false
 var _tile_state := {} ## tile index -> {"phase": &"shake"|&"down", "left": seconds}
 const TILE_SHAKE := 0.7
 const TILE_DOWN := 4.0
@@ -149,6 +150,8 @@ func reset_step(k: int) -> void:
 		if is_instance_valid(e):
 			e.queue_free()
 	_spawn_step(k)
+	if k == 2:
+		_set_gate.rpc(false)
 	if k == 3:
 		_restore_tiles.rpc()
 
@@ -185,6 +188,8 @@ func _physics_process(dt: float) -> void:
 		return
 	_check_hammers()
 	_check_tiles()
+	if not _gate_open and step_cleared(2):
+		_set_gate.rpc(true)
 	for p in living_players():
 		if p.global_position.y < KILL_Y:
 			Net.force_hit(p, &"fall")
@@ -236,6 +241,15 @@ func _make_minion(data: Dictionary) -> Actor:
 	var kind := StringName(data.get("enemy", "goblin"))
 	m.set_meta("enemy", kind)
 	m.set_meta("xp", ENEMY_XP.get(kind, 20))
+	if kind == &"shield":
+		m.shield = true
+		m.stats.max_health = 60
+		m.stats.health = 60
+		m.model.tuning.walk_speed = 3.4
+		m.model.tuning.sprint_speed = 4.8
+		m.look.body_color = Color("4f9a3a")
+		m.look.display_name = "Shield Goblin"
+		m.ready.connect(func(): m.rig.add_shield())
 	return m
 
 
@@ -389,6 +403,38 @@ func _tile_mesh(t: StaticBody3D) -> MeshInstance3D:
 ## For tests and debugging: is tile i walkable right now?
 func tile_solid(i: int) -> bool:
 	for ch in course.tiles[i].get_children():
+		if ch is CollisionShape3D:
+			return not ch.disabled
+	return false
+
+
+
+# --- the fort gate ---------------------------------------------------------------------
+
+## Host: every enemy of step k is down (or gone).
+func step_cleared(k: int) -> bool:
+	for e in step_enemies.get(k, []):
+		if is_instance_valid(e) and not e.is_dead():
+			return false
+	return step_enemies.has(k)
+
+
+@rpc("authority", "call_local", "reliable")
+func _set_gate(open: bool) -> void:
+	_gate_open = open
+	var g: StaticBody3D = course.gate
+	for ch in g.get_children():
+		if ch is CollisionShape3D:
+			ch.set_deferred("disabled", open)
+		elif ch is MeshInstance3D:
+			var tw := create_tween()
+			tw.tween_property(ch, "position:y", -4.2 if open else 0.0, 0.8).set_trans(Tween.TRANS_QUAD)
+	if open and hud != null:
+		hud.show_banner("THE GATE OPENS", 2.0)
+
+
+func gate_solid() -> bool:
+	for ch in course.gate.get_children():
 		if ch is CollisionShape3D:
 			return not ch.disabled
 	return false

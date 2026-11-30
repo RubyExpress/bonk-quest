@@ -328,12 +328,52 @@ func resolve_hit(attacker: Node3D, target: Node3D, attack_id: StringName) -> boo
 		return false
 	if "protect_left" in target and target.protect_left > 0.0:
 		return false
+	if "shield" in target and target.shield:
+		var d := Attacks.get_def(attack_id)
+		var heavy := d != null and d.heavy
+		if blocks(target, attacker.global_position, heavy):
+			_shield_event.rpc(_rel(target), false)
+			return false
+		if heavy and target.guard_break_left <= 0.0 and _in_front(target, attacker.global_position):
+			_shield_event.rpc(_rel(target), true)
 	if "net_mode" in target and target.net_mode == MoveState.Mode.DODGE and not target.is_multiplayer_authority():
 		return false # remote player mid-dodge: trust the roll
 	var mult: float = attacker.hit_mult() if attacker.has_method("hit_mult") else (attacker.stats.damage_mult if "stats" in attacker else 1.0)
 	var kb: float = attacker.knock_mult() if attacker.has_method("knock_mult") else 1.0
 	_apply_hit.rpc(_rel(target), attack_id, attacker.global_position, mult, _rel(attacker), kb)
 	return true
+
+
+## True when a shielded target stops this hit: guard up, not a heavy, attacker in front.
+static func blocks(target: Node3D, attacker_pos: Vector3, heavy: bool) -> bool:
+	if not ("shield" in target) or not target.shield or heavy or target.guard_break_left > 0.0:
+		return false
+	return _in_front(target, attacker_pos)
+
+
+static func _in_front(target: Node3D, from: Vector3) -> bool:
+	var to := from - target.global_position
+	to.y = 0.0
+	if to.length() < 0.01:
+		return true
+	var facing: Vector3 = target.move_state.facing
+	facing.y = 0.0
+	return facing.normalized().dot(to.normalized()) > 0.3
+
+
+const GUARD_BREAK := 2.5
+
+
+@rpc("authority", "call_local", "reliable")
+func _shield_event(path: NodePath, broke: bool) -> void:
+	var t := _resolve(path)
+	if t == null:
+		return
+	if broke:
+		t.on_guard_broken(GUARD_BREAK)
+	else:
+		t.on_blocked()
+		Sfx.play(&"clunk", t.global_position)
 
 
 ## Host-only: a hazard or projectile hits a target, pushing it away from from_pos.

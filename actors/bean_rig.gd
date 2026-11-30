@@ -101,6 +101,48 @@ func apply(c: Customization) -> void:
 		set_fade(f)
 
 
+var _shield: Node3D
+var _shield_mat: ShaderMaterial
+
+
+## A big wooden board carried in front (shield goblins).
+func add_shield() -> void:
+	_shield = Node3D.new()
+	_shield.position = Vector3(0, 0.72, -0.48)
+	body.add_child(_shield)
+	var board := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.95, 1.05, 0.12)
+	board.mesh = bm
+	_shield_mat = Toon.material(Color("a8743f"), true, 0.03)
+	board.material_override = _shield_mat
+	mats.append(_shield_mat)
+	_shield.add_child(board)
+	for y in [-0.3, 0.3]:
+		var band := MeshInstance3D.new()
+		var b := BoxMesh.new()
+		b.size = Vector3(1.0, 0.1, 0.14)
+		band.mesh = b
+		band.material_override = Toon.material(Color("9aa0ad"), true)
+		band.position.y = y
+		_shield.add_child(band)
+
+
+func flash_shield() -> void:
+	if _shield_mat == null:
+		return
+	_shield_mat.set_shader_parameter("flash", 0.9)
+	var tw := create_tween()
+	tw.tween_method(func(v): _shield_mat.set_shader_parameter("flash", v), 0.9, 0.0, 0.2)
+
+
+## Guard broken: the shield droops; back up when it recovers.
+func set_shield_down(down: bool) -> void:
+	if _shield != null:
+		_shield.rotation.x = -1.1 if down else 0.0
+		_shield.position.y = 0.35 if down else 0.72
+
+
 ## Replace just the held weapon's mesh (weapon swaps mid-match).
 func rebuild_weapon(id: StringName) -> void:
 	for ch in weapon.get_children():

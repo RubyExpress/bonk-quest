@@ -12,6 +12,7 @@ func _ready() -> void:
 	_streams[&"squeak"] = _synth(0.12, func(t, _p): return sin(TAU * (1200.0 * t + 2500.0 * t * t)) * _env(t, 0.12, 0.005) * 0.4)
 	_streams[&"ko"] = _synth(0.65, func(t, _p): return _sweep(t, 0.65, 620.0, 70.0) * _env(t, 0.65, 0.01) * 0.6)
 	_streams[&"quack"] = _synth(0.3, func(t, _p): return _square(TAU * (330.0 - 160.0 * t) * t) * (0.5 + 0.5 * sin(TAU * 30.0 * t)) * _env(t, 0.3, 0.01) * 0.35)
+	_streams[&"clunk"] = _synth(0.12, func(t, _p): return _square(TAU * (140.0 - 300.0 * t) * t) * _env(t, 0.12, 0.002) * 0.45 + _noise() * 0.2 * _env(t, 0.03, 0.001))
 	_streams[&"step"] = _synth(0.05, func(t, _p): return _noise() * _env(t, 0.05, 0.001) * 0.2)
 
 
